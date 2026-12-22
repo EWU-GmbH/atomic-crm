@@ -140,7 +140,8 @@ alter table public.deals
   add constraint deals_service_period_check check (service_to is null or service_from is null or service_to >= service_from);
 
 -- Update contacts_summary view (security_invoker = on bleibt zwingend erhalten)
-create or replace view public.contacts_summary with (security_invoker = on) as
+drop view if exists public.contacts_summary;
+create view public.contacts_summary with (security_invoker = on) as
 select
     co.id,
     co.first_name,
@@ -949,6 +950,7 @@ revoke all on table public.favicons_excluded_domains from anon;
 revoke all on table public.activity_log from anon;
 revoke all on table public.companies_summary from anon;
 revoke all on table public.contacts_summary from anon;
+grant select on table public.contacts_summary to authenticated, service_role;
 
 grant select, insert, update, delete on table public.suppliers to authenticated, service_role;
 grant usage, select on sequence public.suppliers_id_seq to authenticated, service_role;

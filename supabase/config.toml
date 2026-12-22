@@ -172,3 +172,7 @@ verify_jwt = false
 verify_jwt = false
 [functions.mcp]
 verify_jwt = false
+[functions.cds_handoff]
+verify_jwt = false
+[functions.imap_sync]
+verify_jwt = false
