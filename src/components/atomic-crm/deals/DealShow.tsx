@@ -24,6 +24,8 @@ import { Separator } from "@/components/ui/separator";
 import { CompanyAvatar } from "../companies/CompanyAvatar";
 import {
   CDS_SYNC_STATUS_LABELS,
+  CONSULTANT_FEE_MODE_CHOICES,
+  CUSTOMER_VAT_TREATMENT_CHOICES,
   DURCHFUEHRUNGSFORM_CHOICES,
   findChoiceLabel,
   GESCHAEFTSTYP_CHOICES,
@@ -234,6 +236,36 @@ const DealShowContent = () => {
                   {record.consultant_id
                     ? `${record.consultant_id.slice(0, 8)}...`
                     : "Nicht zugewiesen"}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">
+                  Leistungszeitraum
+                </span>
+                <span className="font-medium">
+                  {record.service_from && record.service_to
+                    ? `${record.service_from} bis ${record.service_to}`
+                    : "Offen"}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">
+                  Honorarmodell
+                </span>
+                <span className="font-medium">
+                  {findChoiceLabel(
+                    CONSULTANT_FEE_MODE_CHOICES,
+                    record.consultant_fee_mode ?? "fixed_unit_rate",
+                  )}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">Kunden-USt</span>
+                <span className="font-medium">
+                  {findChoiceLabel(
+                    CUSTOMER_VAT_TREATMENT_CHOICES,
+                    record.customer_vat_treatment ?? "taxable_19",
+                  )}
                 </span>
               </div>
             </div>

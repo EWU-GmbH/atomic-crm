@@ -15,8 +15,23 @@ export interface ContactCandidate {
   email_jsonb: Array<{ email: string; type?: string }> | null;
 }
 
+export type SharedMailboxMatchResult =
+  | { status: "matched"; contact: ContactCandidate }
+  | { status: "ambiguous"; matchingSalesIds: number[] }
+  | { status: "unmatched" };
+
 export function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
+}
+
+export function parseSharedMailboxes(raw?: string | null): Set<string> {
+  if (!raw) return new Set();
+  return new Set(
+    raw
+      .split(",")
+      .map((entry) => normalizeEmail(entry))
+      .filter((entry) => entry.includes("@")),
+  );
 }
 
 export function isBlockedAddress(
@@ -79,6 +94,52 @@ export function matchContactForSales(
     }
   }
   return null;
+}
+
+/**
+ * Safe fallback routing for an approved shared sales mailbox (e.g. dedicated
+ * EWU sales inbox). Only attaches a note when ownership is unambiguous across
+ * active sales accounts, preventing cross-freelancer leakage.
+ */
+export function matchContactForSharedMailbox(
+  counterpartyEmails: string[],
+  contacts: ContactCandidate[],
+  activeSalesIds: Set<number>,
+  adminSalesIds: Set<number>,
+): SharedMailboxMatchResult {
+  const emailSet = new Set(counterpartyEmails.map(normalizeEmail));
+  if (emailSet.size === 0) return { status: "unmatched" };
+
+  const matches = contacts.filter((contact) => {
+    if (!activeSalesIds.has(contact.sales_id)) return false;
+    const contactEmails = (contact.email_jsonb ?? []).map((entry) =>
+      normalizeEmail(entry.email),
+    );
+    return contactEmails.some((email) => emailSet.has(email));
+  });
+
+  if (matches.length === 0) {
+    return { status: "unmatched" };
+  }
+
+  const distinctSalesIds = Array.from(
+    new Set(matches.map((contact) => contact.sales_id)),
+  );
+  if (distinctSalesIds.length === 1) {
+    return { status: "matched", contact: matches[0] };
+  }
+
+  const adminMatches = matches.filter((contact) =>
+    adminSalesIds.has(contact.sales_id),
+  );
+  const distinctAdminIds = Array.from(
+    new Set(adminMatches.map((contact) => contact.sales_id)),
+  );
+  if (distinctAdminIds.length === 1) {
+    return { status: "matched", contact: adminMatches[0] };
+  }
+
+  return { status: "ambiguous", matchingSalesIds: distinctSalesIds };
 }
 
 export function formatImapNoteText(

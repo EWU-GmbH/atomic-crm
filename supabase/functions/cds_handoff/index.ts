@@ -12,6 +12,10 @@ import {
 
 const CDS_WEBHOOK_URL = Deno.env.get("CDS_HANDOFF_WEBHOOK_URL");
 const CDS_API_KEY = Deno.env.get("CDS_HANDOFF_API_KEY");
+// Safety guard: live writes to CDS stay disabled until CDS supports
+// non-AVGS business_line, multi-mandant billing_entity and line_items[].
+const CDS_LIVE_SYNC_ENABLED =
+  Deno.env.get("CDS_LIVE_SYNC_ENABLED") === "true";
 
 const jsonResponse = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -85,7 +89,7 @@ Deno.serve(async (req: Request) =>
               : Promise.resolve({ data: null }),
             supabaseAdmin
               .from("offers")
-              .select("pdf_attachment")
+              .select("pdf_attachment, line_items, vat_rate")
               .eq("deal_id", deal.id)
               .order("version", { ascending: false })
               .limit(1)
@@ -104,6 +108,13 @@ Deno.serve(async (req: Request) =>
               }
             : null,
           latest_offer_pdf_path: latestOffer?.pdf_attachment?.path ?? null,
+          latest_offer_line_items: Array.isArray(latestOffer?.line_items)
+            ? latestOffer.line_items
+            : null,
+          latest_offer_vat_rate:
+            typeof latestOffer?.vat_rate === "number"
+              ? latestOffer.vat_rate
+              : null,
         };
 
         const validationErrors = validateDealForCdsHandoff(source);
@@ -116,18 +127,22 @@ Deno.serve(async (req: Request) =>
 
         const payload = buildCdsHandoffPayload(source);
 
-        if (body.dry_run || !CDS_WEBHOOK_URL) {
+        if (body.dry_run || !CDS_WEBHOOK_URL || !CDS_LIVE_SYNC_ENABLED) {
           await supabaseAdmin
             .from("deals")
             .update({ cds_sync_status: "ready", cds_sync_error: null })
             .eq("id", deal.id);
 
+          const reason = body.dry_run
+            ? "dry_run requested"
+            : !CDS_LIVE_SYNC_ENABLED
+              ? "CDS_LIVE_SYNC_ENABLED is not active (Phase-1 safety gate until CDS supports non-AVGS & multi-mandant)"
+              : "CDS_HANDOFF_WEBHOOK_URL not configured yet";
+
           return jsonResponse({
             status: "ready",
             dry_run: true,
-            reason: CDS_WEBHOOK_URL
-              ? "dry_run requested"
-              : "CDS_HANDOFF_WEBHOOK_URL not configured yet",
+            reason,
             payload,
           });
         }

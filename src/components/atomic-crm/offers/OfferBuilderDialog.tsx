@@ -40,7 +40,7 @@ export const OfferBuilderDialog = ({
   const [templateType, setTemplateType] =
     useState<OfferTemplateType>("positionsangebot");
   const [rechnungstraeger, setRechnungstraeger] = useState<Rechnungstraeger>(
-    deal.rechnungstraeger ?? "ewu_partner_gmbh",
+    deal.rechnungstraeger ?? "ewu_dr_wallberg_partner_gmbh",
   );
   const [title, setTitle] = useState(deal.name);
   const [validUntil, setValidUntil] = useState("");

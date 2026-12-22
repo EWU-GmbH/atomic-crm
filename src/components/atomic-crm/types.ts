@@ -10,6 +10,8 @@ import type {
 } from "./consts";
 import type {
   CdsSyncStatus,
+  ConsultantFeeMode,
+  CustomerVatTreatment,
   Durchfuehrungsform,
   Geschaeftstyp,
   LeadQuelle,
@@ -147,6 +149,22 @@ export type Deal = {
   lead_quelle?: LeadQuelle;
   rechnungstraeger?: Rechnungstraeger;
   consultant_id?: string | null;
+  sourced_by_consultant_id?: string | null;
+  service_from?: string | null;
+  service_to?: string | null;
+  consultant_fee_mode?: ConsultantFeeMode;
+  consultant_net_rate_eur?: number | null;
+  consultant_share_percent?: number | null;
+  acquisition_bonus_net_eur?: number | null;
+  customer_vat_treatment?: CustomerVatTreatment;
+  cds_line_items?: Array<{
+    item_type: "einzelcoaching" | "gruppe_workshop" | "pauschale";
+    description: string;
+    unit: "ue" | "hour" | "day" | "flat";
+    quantity: number;
+    customer_unit_net_eur: number;
+    customer_vat_rate_percent: number;
+  }>;
   cds_project_id?: string | null;
   cds_synced_at?: string | null;
   cds_sync_status?: CdsSyncStatus;

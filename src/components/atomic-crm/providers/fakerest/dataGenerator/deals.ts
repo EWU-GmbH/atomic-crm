@@ -50,7 +50,7 @@ export const generateDeals = (db: Db): Deal[] => {
       lead_quelle: random.arrayElement(["eigenakquise", "ewu"] as const),
       rechnungstraeger: random.arrayElement([
         "ewu_gmbh",
-        "ewu_partner_gmbh",
+        "ewu_dr_wallberg_partner_gmbh",
       ] as const),
       consultant_id: null,
       cds_sync_status: "pending" as const,

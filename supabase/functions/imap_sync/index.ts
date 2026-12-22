@@ -5,12 +5,17 @@ import {
   formatImapNoteText,
   isBlockedAddress,
   matchContactForSales,
+  matchContactForSharedMailbox,
   normalizeEmail,
+  parseSharedMailboxes,
   type ContactCandidate,
   type ImapEmailPayload,
 } from "./matcher.ts";
 
 const SHARED_SECRET = Deno.env.get("IMAP_SYNC_SHARED_SECRET");
+const SHARED_MAILBOXES = parseSharedMailboxes(
+  Deno.env.get("IMAP_SHARED_MAILBOXES"),
+);
 
 const jsonResponse = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -62,17 +67,18 @@ Deno.serve(async (req: Request) => {
 
   const mailbox = normalizeEmail(payload.mailbox);
 
-  // 2. Resolve active mailbox owner (primary or secondary_emails)
+  // 2. Resolve active mailbox owner (primary or secondary_emails) or approved shared mailbox
   const { data: salesRows, error: salesError } = await supabaseAdmin
     .from("sales")
-    .select("id, email, secondary_emails, disabled")
+    .select("id, email, secondary_emails, administrator, disabled")
     .eq("disabled", false);
 
   if (salesError) {
     return jsonResponse({ error: "Failed to load sales profiles" }, 500);
   }
 
-  const ownerSale = (salesRows ?? []).find((sale) => {
+  const activeSales = salesRows ?? [];
+  const ownerSale = activeSales.find((sale) => {
     const emails = [
       sale.email,
       ...(Array.isArray(sale.secondary_emails) ? sale.secondary_emails : []),
@@ -80,7 +86,8 @@ Deno.serve(async (req: Request) => {
     return emails.includes(mailbox);
   });
 
-  if (!ownerSale) {
+  const isSharedMailbox = !ownerSale && SHARED_MAILBOXES.has(mailbox);
+  if (!ownerSale && !isSharedMailbox) {
     return jsonResponse(
       { status: "ignored", reason: "no_active_sales_for_mailbox" },
       202,
@@ -104,30 +111,62 @@ Deno.serve(async (req: Request) => {
       to_emails: payload.to_emails ?? [],
       subject: payload.subject ?? null,
       received_at: payload.received_at ?? new Date().toISOString(),
-      sales_id: ownerSale.id,
+      sales_id: ownerSale?.id ?? null,
       status: "blocked",
       error_message: `Blocked by pattern: ${blockedPattern}`,
     });
     return jsonResponse({ status: "blocked", pattern: blockedPattern });
   }
 
-  // 4. Match contact strictly within ownerSale.id
-  const { data: contacts, error: contactsError } = await supabaseAdmin
-    .from("contacts")
-    .select("id, sales_id, email_jsonb")
-    .eq("sales_id", ownerSale.id);
+  // 4. Match contact strictly within ownerSale.id or safely via shared mailbox fallback
+  let matchedContact: ContactCandidate | null = null;
+  let targetSalesId: number | null = ownerSale?.id ?? null;
+  let unmatchedReason: string | null = null;
 
-  if (contactsError) {
-    return jsonResponse({ error: "Failed to query contacts" }, 500);
+  if (ownerSale) {
+    const { data: contacts, error: contactsError } = await supabaseAdmin
+      .from("contacts")
+      .select("id, sales_id, email_jsonb")
+      .eq("sales_id", ownerSale.id);
+
+    if (contactsError) {
+      return jsonResponse({ error: "Failed to query contacts" }, 500);
+    }
+
+    matchedContact = matchContactForSales(
+      counterpartyEmails,
+      ownerSale.id,
+      (contacts ?? []) as ContactCandidate[],
+    );
+  } else {
+    const { data: contacts, error: contactsError } = await supabaseAdmin
+      .from("contacts")
+      .select("id, sales_id, email_jsonb");
+
+    if (contactsError) {
+      return jsonResponse({ error: "Failed to query contacts" }, 500);
+    }
+
+    const activeSalesIds = new Set(activeSales.map((s) => Number(s.id)));
+    const adminSalesIds = new Set(
+      activeSales.filter((s) => s.administrator).map((s) => Number(s.id)),
+    );
+    const sharedResult = matchContactForSharedMailbox(
+      counterpartyEmails,
+      (contacts ?? []) as ContactCandidate[],
+      activeSalesIds,
+      adminSalesIds,
+    );
+
+    if (sharedResult.status === "matched") {
+      matchedContact = sharedResult.contact;
+      targetSalesId = sharedResult.contact.sales_id;
+    } else if (sharedResult.status === "ambiguous") {
+      unmatchedReason = "ambiguous_shared_mailbox";
+    }
   }
 
-  const matchedContact = matchContactForSales(
-    counterpartyEmails,
-    ownerSale.id,
-    (contacts ?? []) as ContactCandidate[],
-  );
-
-  if (!matchedContact) {
+  if (!matchedContact || targetSalesId == null) {
     await supabaseAdmin.from("email_sync_logs").insert({
       message_id: payload.message_id,
       mailbox,
@@ -136,10 +175,14 @@ Deno.serve(async (req: Request) => {
       to_emails: payload.to_emails ?? [],
       subject: payload.subject ?? null,
       received_at: payload.received_at ?? new Date().toISOString(),
-      sales_id: ownerSale.id,
+      sales_id: targetSalesId,
       status: "unmatched",
+      error_message: unmatchedReason,
     });
-    return jsonResponse({ status: "unmatched" });
+    return jsonResponse({
+      status: "unmatched",
+      ...(unmatchedReason ? { reason: unmatchedReason } : {}),
+    });
   }
 
   // 5. Create contact_note
@@ -148,7 +191,7 @@ Deno.serve(async (req: Request) => {
     .from("contact_notes")
     .insert({
       contact_id: matchedContact.id,
-      sales_id: ownerSale.id,
+      sales_id: targetSalesId,
       text: noteText,
       date: payload.received_at ?? new Date().toISOString(),
     })
@@ -169,7 +212,7 @@ Deno.serve(async (req: Request) => {
     received_at: payload.received_at ?? new Date().toISOString(),
     matched_contact_id: matchedContact.id,
     contact_note_id: createdNote.id,
-    sales_id: ownerSale.id,
+    sales_id: targetSalesId,
     status: "matched",
   });
 
@@ -177,5 +220,6 @@ Deno.serve(async (req: Request) => {
     status: "matched",
     contact_id: matchedContact.id,
     contact_note_id: createdNote.id,
+    sales_id: targetSalesId,
   });
 });

@@ -1,7 +1,9 @@
 export type Geschaeftstyp = "selbstzahler" | "b2b";
 export type Durchfuehrungsform = "einzel" | "gruppe_workshop" | "mischform";
 export type LeadQuelle = "eigenakquise" | "ewu";
-export type Rechnungstraeger = "ewu_gmbh" | "ewu_partner_gmbh";
+export type Rechnungstraeger = "ewu_gmbh" | "ewu_dr_wallberg_partner_gmbh";
+export type ConsultantFeeMode = "fixed_unit_rate" | "flat_fee" | "revenue_share";
+export type CustomerVatTreatment = "taxable_19" | "exempt_4_21";
 export type CdsSyncStatus = "pending" | "ready" | "synced" | "error";
 
 export type SupplierCategory =
@@ -36,9 +38,20 @@ export const LEAD_QUELLE_CHOICES = [
 export const RECHNUNGSTRAEGER_CHOICES = [
   { id: "ewu_gmbh" as const, name: "EWU GmbH" },
   {
-    id: "ewu_partner_gmbh" as const,
+    id: "ewu_dr_wallberg_partner_gmbh" as const,
     name: "EWU Dr. Wallberg & Partner GmbH / Karriere.Haus",
   },
+];
+
+export const CONSULTANT_FEE_MODE_CHOICES = [
+  { id: "fixed_unit_rate" as const, name: "Fester Satz (UE / Std / Tag)" },
+  { id: "flat_fee" as const, name: "Pauschalhonorar (Netto)" },
+  { id: "revenue_share" as const, name: "Umsatzbeteiligung (%)" },
+];
+
+export const CUSTOMER_VAT_TREATMENT_CHOICES = [
+  { id: "taxable_19" as const, name: "Regelbesteuerung 19 % USt" },
+  { id: "exempt_4_21" as const, name: "Steuerfrei nach § 4 Nr. 21 UStG" },
 ];
 
 export const SUPPLIER_CATEGORY_CHOICES = [
@@ -84,7 +97,7 @@ export const RECHNUNGSTRAEGER_DETAILS: Record<
     brand: "EWU Unternehmensberatung",
     footer: "EWU GmbH | Leipzig | www.ewu-unternehmensberatung.de",
   },
-  ewu_partner_gmbh: {
+  ewu_dr_wallberg_partner_gmbh: {
     name: "EWU Dr. Wallberg & Partner GmbH",
     brand: "Karriere.Haus",
     footer:
@@ -96,6 +109,6 @@ export const findChoiceLabel = (
   choices: Array<{ id: string; name: string }>,
   value?: string | null,
 ): string => {
-  if (!value) return "—";
+  if (!value) return "-";
   return choices.find((c) => c.id === value)?.name ?? value;
 };
