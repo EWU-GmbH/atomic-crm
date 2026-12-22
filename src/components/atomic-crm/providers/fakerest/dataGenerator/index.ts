@@ -18,6 +18,8 @@ export default (): Db => {
   db.contact_notes = generateContactNotes(db);
   db.deals = generateDeals(db);
   db.deal_notes = generateDealNotes(db);
+  db.suppliers = [];
+  db.offers = [];
   db.tasks = generateTasks(db);
   db.configuration = [
     {

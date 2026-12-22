@@ -297,6 +297,31 @@ const getDataProviderWithCustomMethods = () => {
       });
       return data.config as ConfigurationContextValue;
     },
+    async cdsHandoff(dealId: Identifier, dryRun = false) {
+      const { data, error } = await getSupabaseClient().functions.invoke(
+        "cds_handoff",
+        {
+          method: "POST",
+          body: { deal_id: Number(dealId), dry_run: dryRun },
+        },
+      );
+      if (error) {
+        console.error("cds_handoff.error", error);
+        const details = await (async () => {
+          try {
+            return (await error?.context?.json()) ?? {};
+          } catch {
+            return {};
+          }
+        })();
+        throw new Error(
+          details?.errors?.join(" ") ||
+            details?.error ||
+            "CDS-Übergabe fehlgeschlagen",
+        );
+      }
+      return data;
+    },
   } satisfies DataProvider;
 };
 
@@ -505,11 +530,18 @@ const uploadToBucket = async (fi: RAFile) => {
     return fi;
   }
 
+  const { data: sessionData } = await getSupabaseClient().auth.getSession();
+  const userId = sessionData?.session?.user?.id;
+  if (!userId) {
+    throw new Error("Active session required for file upload");
+  }
+
   const file = fi.rawFile;
   const fileParts = file.name.split(".");
   const fileExt = fileParts.length > 1 ? `.${file.name.split(".").pop()}` : "";
-  const fileName = `${Math.random()}${fileExt}`;
-  const filePath = `${fileName}`;
+  const fileName = `${crypto.randomUUID()}${fileExt}`;
+  // User-scoped prefix enforced by private storage RLS policies
+  const filePath = `${userId}/${fileName}`;
   const { error: uploadError } = await getSupabaseClient()
     .storage.from(ATTACHMENTS_BUCKET)
     .upload(filePath, dataContent);
@@ -519,12 +551,17 @@ const uploadToBucket = async (fi: RAFile) => {
     throw new Error("Failed to upload attachment");
   }
 
-  const { data } = getSupabaseClient()
+  const { data: signedData, error: signedError } = await getSupabaseClient()
     .storage.from(ATTACHMENTS_BUCKET)
-    .getPublicUrl(filePath);
+    .createSignedUrl(filePath, 3600);
+
+  if (signedError || !signedData?.signedUrl) {
+    console.error("signedUrlError", signedError);
+    throw new Error("Failed to sign attachment URL");
+  }
 
   fi.path = filePath;
-  fi.src = data.publicUrl;
+  fi.src = signedData.signedUrl;
 
   // save MIME type
   const mimeType = file.type;

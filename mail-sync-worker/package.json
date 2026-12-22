@@ -1,0 +1,17 @@
+{
+  "name": "atomic-crm-mail-sync-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-only ImapFlow worker for EWU AtomicCRM (Mailcheap IMAPS -> Supabase imap_sync Edge Function)",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/index.mjs"
+  },
+  "dependencies": {
+    "imapflow": "^1.0.180",
+    "mailparser": "^3.7.2"
+  }
+}

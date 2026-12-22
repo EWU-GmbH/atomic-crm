@@ -8,60 +8,56 @@ import lightModeLogo from "./logos/logo_atomic_crm_light.svg";
 export const defaultDarkModeLogo = darkModeLogo;
 export const defaultLightModeLogo = lightModeLogo;
 
-export const defaultCurrency = "USD";
+export const defaultCurrency = "EUR";
 
-export const defaultTitle = "Atomic CRM";
+export const defaultTitle = "EWU AtomicCRM";
 
 export const defaultCompanySectors = [
-  { value: "communication-services", label: "Communication Services" },
-  { value: "consumer-discretionary", label: "Consumer Discretionary" },
-  { value: "consumer-staples", label: "Consumer Staples" },
-  { value: "energy", label: "Energy" },
-  { value: "financials", label: "Financials" },
-  { value: "health-care", label: "Health Care" },
-  { value: "industrials", label: "Industrials" },
-  { value: "information-technology", label: "Information Technology" },
-  { value: "materials", label: "Materials" },
-  { value: "real-estate", label: "Real Estate" },
-  { value: "utilities", label: "Utilities" },
+  { value: "beratung-dienstleistung", label: "Beratung & Dienstleistung" },
+  { value: "bildung-oeffentlich", label: "Bildung & Öffentlicher Sektor" },
+  { value: "gesundheit-soziales", label: "Gesundheit & Sozialwesen" },
+  { value: "handel-konsum", label: "Handel & Konsum" },
+  { value: "industrie-produktion", label: "Industrie & Produktion" },
+  { value: "it-software", label: "IT & Software" },
+  { value: "medien-kommunikation", label: "Medien & Kommunikation" },
+  { value: "finanzen-versicherung", label: "Finanzen & Versicherung" },
+  { value: "sonstiges", label: "Sonstiges" },
 ];
 
 export const defaultDealStages = [
-  { value: "opportunity", label: "Opportunity" },
-  { value: "proposal-sent", label: "Proposal Sent" },
-  { value: "in-negociation", label: "In Negotiation" },
-  { value: "won", label: "Won" },
-  { value: "lost", label: "Lost" },
-  { value: "delayed", label: "Delayed" },
+  { value: "opportunity", label: "Anfrage / Erstkontakt" },
+  { value: "proposal-sent", label: "Angebot gesendet" },
+  { value: "in-negociation", label: "In Verhandlung" },
+  { value: "won", label: "Gewonnen" },
+  { value: "lost", label: "Verloren" },
+  { value: "delayed", label: "Zurückgestellt" },
 ];
 
 export const defaultDealPipelineStatuses = ["won"];
 
 export const defaultDealCategories = [
-  { value: "other", label: "Other" },
-  { value: "copywriting", label: "Copywriting" },
-  { value: "print-project", label: "Print project" },
-  { value: "ui-design", label: "UI Design" },
-  { value: "website-design", label: "Website design" },
+  { value: "einzelcoaching", label: "Einzelcoaching" },
+  { value: "b2b-schulung", label: "B2B-Schulung" },
+  { value: "workshop-gruppe", label: "Workshop / Gruppe" },
+  { value: "outplacement", label: "Outplacement" },
+  { value: "fuehrungskraefte", label: "Führungskräfteentwicklung" },
+  { value: "other", label: "Sonstiges" },
 ];
 
 export const defaultNoteStatuses = [
-  { value: "cold", label: "Cold", color: "#7dbde8" },
+  { value: "cold", label: "Kalt", color: "#7dbde8" },
   { value: "warm", label: "Warm", color: "#e8cb7d" },
-  { value: "hot", label: "Hot", color: "#e88b7d" },
-  { value: "in-contract", label: "In Contract", color: "#a4e87d" },
+  { value: "hot", label: "Heiß", color: "#e88b7d" },
+  { value: "in-contract", label: "Im Vertrag", color: "#a4e87d" },
 ];
 
 export const defaultTaskTypes = [
-  { value: "none", label: "None" },
-  { value: "email", label: "Email" },
-  { value: "demo", label: "Demo" },
-  { value: "lunch", label: "Lunch" },
-  { value: "meeting", label: "Meeting" },
-  { value: "follow-up", label: "Follow-up" },
-  { value: "thank-you", label: "Thank you" },
-  { value: "ship", label: "Ship" },
-  { value: "call", label: "Call" },
+  { value: "call", label: "Telefonat" },
+  { value: "email", label: "E-Mail" },
+  { value: "meeting", label: "Termin / Meeting" },
+  { value: "follow-up", label: "Nachfassen" },
+  { value: "demo", label: "Angebot / Konzept" },
+  { value: "none", label: "Sonstiges" },
 ];
 
 export const defaultConfiguration: ConfigurationContextValue = {

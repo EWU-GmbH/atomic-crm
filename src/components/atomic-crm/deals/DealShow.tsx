@@ -1,9 +1,10 @@
 import { useMutation } from "@tanstack/react-query";
-import { Archive, ArchiveRestore } from "lucide-react";
+import { Archive, ArchiveRestore, Send } from "lucide-react";
 import {
   InfiniteListBase,
   ShowBase,
   useDataProvider,
+  useGetOne,
   useNotify,
   useRecordContext,
   useRedirect,
@@ -21,10 +22,22 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 
 import { CompanyAvatar } from "../companies/CompanyAvatar";
+import {
+  CDS_SYNC_STATUS_LABELS,
+  CONSULTANT_FEE_MODE_CHOICES,
+  CUSTOMER_VAT_TREATMENT_CHOICES,
+  DURCHFUEHRUNGSFORM_CHOICES,
+  findChoiceLabel,
+  GESCHAEFTSTYP_CHOICES,
+  LEAD_QUELLE_CHOICES,
+  RECHNUNGSTRAEGER_CHOICES,
+} from "../ewu/ewuOptions";
 import { NoteCreate } from "../notes/NoteCreate";
 import { NotesIterator } from "../notes/NotesIterator";
+import { OfferBuilderDialog } from "../offers/OfferBuilderDialog";
+import type { CrmDataProvider } from "../providers/types";
 import { useConfigurationContext } from "../root/ConfigurationContext";
-import type { Deal } from "../types";
+import type { Company, Deal } from "../types";
 import { ContactList } from "./ContactList";
 import {
   findDealLabel,
@@ -56,15 +69,22 @@ const DealShowContent = () => {
   const translate = useTranslate();
   const { dealStages, dealCategories, currency } = useConfigurationContext();
   const record = useRecordContext<Deal>();
+  const { data: company } = useGetOne<Company>(
+    "companies",
+    { id: record?.company_id ?? "" },
+    { enabled: record?.company_id != null },
+  );
+
   if (!record) return null;
   const closingDate = record.expected_closing_date;
+  const syncStatus = record.cds_sync_status ?? "pending";
 
   return (
     <>
       <div className="space-y-2">
         {record.archived_at ? <ArchivedTitle /> : null}
         <div className="flex-1">
-          <div className="flex justify-between items-start mb-8">
+          <div className="flex justify-between items-start mb-6 gap-4">
             <div className="flex items-center gap-4">
               <ReferenceField
                 source="company_id"
@@ -75,7 +95,9 @@ const DealShowContent = () => {
               </ReferenceField>
               <h2 className="text-xl font-semibold">{record.name}</h2>
             </div>
-            <div className={`flex gap-2 ${record.archived_at ? "" : "pr-12"}`}>
+            <div
+              className={`flex flex-wrap gap-2 ${record.archived_at ? "" : "pr-12"}`}
+            >
               {record.archived_at ? (
                 <>
                   <UnarchiveButton record={record} />
@@ -83,6 +105,13 @@ const DealShowContent = () => {
                 </>
               ) : (
                 <>
+                  <OfferBuilderDialog
+                    deal={record}
+                    companyName={company?.name}
+                  />
+                  {record.stage === "won" ? (
+                    <CdsHandoffButton record={record} />
+                  ) : null}
                   <ArchiveButton record={record} />
                   <EditButton />
                 </>
@@ -90,8 +119,8 @@ const DealShowContent = () => {
             </div>
           </div>
 
-          <div className="flex gap-8 m-4">
-            <div className="flex flex-col mr-10">
+          <div className="flex flex-wrap gap-8 m-4">
+            <div className="flex flex-col mr-6">
               <span className="text-xs text-muted-foreground tracking-wide">
                 {translate("resources.deals.fields.expected_closing_date")}
               </span>
@@ -111,24 +140,21 @@ const DealShowContent = () => {
             </div>
 
             {record.amount != null && (
-              <div className="flex flex-col mr-10">
+              <div className="flex flex-col mr-6">
                 <span className="text-xs text-muted-foreground tracking-wide">
                   {translate("resources.deals.fields.amount")}
                 </span>
                 <span className="text-sm">
-                  {record.amount.toLocaleString("en-US", {
-                    notation: "compact",
+                  {record.amount.toLocaleString("de-DE", {
                     style: "currency",
                     currency,
-                    currencyDisplay: "narrowSymbol",
-                    minimumSignificantDigits: 3,
                   })}
                 </span>
               </div>
             )}
 
             {!!record.categories?.length && (
-              <div className="flex flex-col mr-10">
+              <div className="flex flex-col mr-6">
                 <span className="text-xs text-muted-foreground tracking-wide">
                   {translate("resources.deals.fields.categories")}
                 </span>
@@ -138,7 +164,7 @@ const DealShowContent = () => {
               </div>
             )}
 
-            <div className="flex flex-col mr-10">
+            <div className="flex flex-col mr-6">
               <span className="text-xs text-muted-foreground tracking-wide">
                 {translate("resources.deals.fields.stage")}
               </span>
@@ -146,6 +172,108 @@ const DealShowContent = () => {
                 {findDealLabel(dealStages, record.stage)}
               </span>
             </div>
+          </div>
+
+          <div className="m-4 p-3 rounded-md border bg-muted/30">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                EWU-Auftragsdaten & CDS-Übergabe
+              </span>
+              <Badge
+                variant={
+                  syncStatus === "synced"
+                    ? "default"
+                    : syncStatus === "error"
+                      ? "destructive"
+                      : "secondary"
+                }
+              >
+                {CDS_SYNC_STATUS_LABELS[syncStatus]}
+              </Badge>
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
+              <div>
+                <span className="text-muted-foreground block">
+                  Geschäftstyp
+                </span>
+                <span className="font-medium">
+                  {findChoiceLabel(GESCHAEFTSTYP_CHOICES, record.geschaeftstyp)}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">
+                  Durchführung
+                </span>
+                <span className="font-medium">
+                  {findChoiceLabel(
+                    DURCHFUEHRUNGSFORM_CHOICES,
+                    record.durchfuehrungsform,
+                  )}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">Lead-Quelle</span>
+                <span className="font-medium">
+                  {findChoiceLabel(LEAD_QUELLE_CHOICES, record.lead_quelle)}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">
+                  Rechnungsträger
+                </span>
+                <span className="font-medium">
+                  {findChoiceLabel(
+                    RECHNUNGSTRAEGER_CHOICES,
+                    record.rechnungstraeger,
+                  )}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">
+                  Dozent (CDS)
+                </span>
+                <span className="font-medium font-mono">
+                  {record.consultant_id
+                    ? `${record.consultant_id.slice(0, 8)}...`
+                    : "Nicht zugewiesen"}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">
+                  Leistungszeitraum
+                </span>
+                <span className="font-medium">
+                  {record.service_from && record.service_to
+                    ? `${record.service_from} bis ${record.service_to}`
+                    : "Offen"}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">
+                  Honorarmodell
+                </span>
+                <span className="font-medium">
+                  {findChoiceLabel(
+                    CONSULTANT_FEE_MODE_CHOICES,
+                    record.consultant_fee_mode ?? "fixed_unit_rate",
+                  )}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">Kunden-USt</span>
+                <span className="font-medium">
+                  {findChoiceLabel(
+                    CUSTOMER_VAT_TREATMENT_CHOICES,
+                    record.customer_vat_treatment ?? "taxable_19",
+                  )}
+                </span>
+              </div>
+            </div>
+            {record.cds_sync_error ? (
+              <p className="text-xs text-destructive mt-2">
+                CDS-Fehler: {record.cds_sync_error}
+              </p>
+            ) : null}
           </div>
 
           {!!record.contact_ids?.length && (
@@ -190,6 +318,47 @@ const DealShowContent = () => {
         </div>
       </div>
     </>
+  );
+};
+
+const CdsHandoffButton = ({ record }: { record: Deal }) => {
+  const dataProvider = useDataProvider<CrmDataProvider>();
+  const notify = useNotify();
+  const refresh = useRefresh();
+
+  const { mutate, isPending } = useMutation({
+    mutationFn: () => dataProvider.cdsHandoff(record.id, false),
+    onSuccess: (res: any) => {
+      if (res?.status === "already_synced") {
+        notify("Auftrag wurde bereits an das CDS übergeben", { type: "info" });
+      } else if (res?.status === "ready") {
+        notify(
+          "Pflichtfelder geprüft: Bereit für CDS (Webhook noch nicht aktiv)",
+          {
+            type: "info",
+          },
+        );
+      } else {
+        notify("Auftrag erfolgreich an das CDS übergeben", { type: "success" });
+      }
+      refresh();
+    },
+    onError: (err: Error) => {
+      notify(err.message || "CDS-Übergabe fehlgeschlagen", { type: "error" });
+    },
+  });
+
+  return (
+    <Button
+      onClick={() => mutate()}
+      disabled={isPending || record.cds_sync_status === "synced"}
+      size="sm"
+      variant="default"
+      className="flex items-center gap-2 h-9"
+    >
+      <Send className="w-4 h-4" />
+      {record.cds_sync_status === "synced" ? "Im CDS" : "An CDS"}
+    </Button>
   );
 };
 
@@ -273,13 +442,9 @@ const UnarchiveButton = ({ record }: { record: Deal }) => {
     },
   });
 
-  const handleClick = () => {
-    mutate();
-  };
-
   return (
     <Button
-      onClick={handleClick}
+      onClick={() => mutate()}
       size="sm"
       variant="outline"
       className="flex items-center gap-2 h-9"

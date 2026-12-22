@@ -41,6 +41,19 @@ export const generateDeals = (db: Db): Deal[] => {
       expected_closing_date,
       sales_id: company.sales_id!,
       index: 0,
+      geschaeftstyp: random.arrayElement(["selbstzahler", "b2b"] as const),
+      durchfuehrungsform: random.arrayElement([
+        "einzel",
+        "gruppe_workshop",
+        "mischform",
+      ] as const),
+      lead_quelle: random.arrayElement(["eigenakquise", "ewu"] as const),
+      rechnungstraeger: random.arrayElement([
+        "ewu_gmbh",
+        "ewu_dr_wallberg_partner_gmbh",
+      ] as const),
+      consultant_id: null,
+      cds_sync_status: "pending" as const,
     };
   });
   // compute index based on stage

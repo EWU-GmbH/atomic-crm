@@ -96,6 +96,9 @@ export const generateContacts = (db: Db, size = 500): Required<Contact>[] => {
       sales_id: company.sales_id!,
       nb_tasks: 0,
       linkedin_url: null,
+      lead_quelle: "ewu",
+      linkedin_import_message: null,
+      linkedin_imported_at: null,
     };
   });
 };

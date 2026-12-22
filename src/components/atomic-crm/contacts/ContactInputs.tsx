@@ -21,6 +21,7 @@ import { SimpleFormIterator } from "@/components/admin/simple-form-iterator";
 import ImageEditorField from "../misc/ImageEditorField";
 import { isLinkedinUrl } from "../misc/isLinkedInUrl";
 import { StatusSelector } from "../notes";
+import { LEAD_QUELLE_CHOICES } from "../ewu/ewuOptions";
 import type { Sale, Contact } from "../types";
 import { AutocompleteCompanyInput } from "../companies/AutocompleteCompanyInput.tsx";
 import {
@@ -229,6 +230,12 @@ const ContactMiscInputs = () => {
       <h6 className="text-lg font-semibold">
         {translate("resources.contacts.field_categories.misc")}
       </h6>
+      <SelectInput
+        source="lead_quelle"
+        choices={LEAD_QUELLE_CHOICES}
+        defaultValue="ewu"
+        helperText={false}
+      />
       <TextInput source="background" multiline helperText={false} />
       <BooleanInput source="has_newsletter" helperText={false} />
       <ReferenceInput

@@ -12,12 +12,31 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import { AutocompleteCompanyInput } from "../companies/AutocompleteCompanyInput.tsx";
 import { AutocompleteContactInput } from "../contacts/AutocompleteContactInput.tsx";
+import {
+  CONSULTANT_FEE_MODE_CHOICES,
+  CUSTOMER_VAT_TREATMENT_CHOICES,
+  DURCHFUEHRUNGSFORM_CHOICES,
+  GESCHAEFTSTYP_CHOICES,
+  LEAD_QUELLE_CHOICES,
+  RECHNUNGSTRAEGER_CHOICES,
+} from "../ewu/ewuOptions";
 import { validateClosingDate } from "./dealUtils";
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const validateOptionalUuid = (value?: string | null) => {
+  if (!value) return undefined;
+  if (!UUID_REGEX.test(value.trim())) {
+    return "Bitte gültige CDS-Berater-UUID (public.profiles.id) eingeben";
+  }
+  return undefined;
+};
 
 export const DealInputs = () => {
   const isMobile = useIsMobile();
   return (
-    <div className="flex flex-col gap-10 p-1">
+    <div className="flex flex-col gap-8 p-1">
       <DealInfoInputs />
 
       <div className={`flex gap-6 ${isMobile ? "flex-col" : "flex-row"}`}>
@@ -25,6 +44,9 @@ export const DealInputs = () => {
         <Separator orientation={isMobile ? "horizontal" : "vertical"} />
         <DealMiscInputs />
       </div>
+
+      <Separator />
+      <DealEwuMandatoryInputs />
     </div>
   );
 };
@@ -96,6 +118,99 @@ const DealMiscInputs = () => {
         helperText={false}
         validate={required()}
       />
+    </div>
+  );
+};
+
+const DealEwuMandatoryInputs = () => {
+  const translate = useTranslate();
+  return (
+    <div className="flex flex-col gap-4">
+      <h6 className="text-lg font-semibold">
+        {translate("resources.deals.field_categories.ewu", {
+          _: "EWU-Auftragsdaten (Pflicht für CDS)",
+        })}
+      </h6>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <SelectInput
+          source="geschaeftstyp"
+          choices={GESCHAEFTSTYP_CHOICES}
+          defaultValue="b2b"
+          validate={required()}
+          helperText={false}
+        />
+        <SelectInput
+          source="durchfuehrungsform"
+          choices={DURCHFUEHRUNGSFORM_CHOICES}
+          defaultValue="einzel"
+          validate={required()}
+          helperText={false}
+        />
+        <SelectInput
+          source="lead_quelle"
+          choices={LEAD_QUELLE_CHOICES}
+          defaultValue="ewu"
+          validate={required()}
+          helperText={false}
+        />
+        <SelectInput
+          source="rechnungstraeger"
+          choices={RECHNUNGSTRAEGER_CHOICES}
+          defaultValue="ewu_dr_wallberg_partner_gmbh"
+          validate={required()}
+          helperText={false}
+        />
+        <TextInput
+          source="consultant_id"
+          validate={validateOptionalUuid}
+          helperText="UUID aus dem CDS-Beraterstamm public.profiles.id (Pflicht vor CDS-Übergabe)"
+        />
+        <TextInput
+          source="sourced_by_consultant_id"
+          validate={validateOptionalUuid}
+          helperText="Optional: CDS-UUID des akquirierenden Beraters bei Eigenakquise"
+        />
+      </div>
+
+      <details className="rounded-md border p-3">
+        <summary className="cursor-pointer text-sm font-medium">
+          Leistungszeitraum, Beraterhonorar &amp; USt (für CDS-Übergabe)
+        </summary>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+          <DateInput
+            source="service_from"
+            helperText="Pflicht nach § 14 UStG vor CDS-Übergabe"
+          />
+          <DateInput
+            source="service_to"
+            helperText="Pflicht nach § 14 UStG vor CDS-Übergabe"
+          />
+          <SelectInput
+            source="consultant_fee_mode"
+            choices={CONSULTANT_FEE_MODE_CHOICES}
+            defaultValue="fixed_unit_rate"
+            helperText={false}
+          />
+          <SelectInput
+            source="customer_vat_treatment"
+            choices={CUSTOMER_VAT_TREATMENT_CHOICES}
+            defaultValue="taxable_19"
+            helperText="Bei Selbstzahler/B2B gilt konservativ 19 % USt"
+          />
+          <NumberInput
+            source="consultant_net_rate_eur"
+            helperText="Netto-Honorarsatz bzw. Pauschale (EUR)"
+          />
+          <NumberInput
+            source="consultant_share_percent"
+            helperText="Anteil bei Umsatzbeteiligung (0 bis 100 %)"
+          />
+          <NumberInput
+            source="acquisition_bonus_net_eur"
+            helperText="Optional: Akquisebonus Netto (EUR)"
+          />
+        </div>
+      </details>
     </div>
   );
 };

@@ -401,6 +401,12 @@ async function patchUser(req: Request, currentUserSale: any) {
 
   try {
     await updateSaleDisabled(data.user.id, disabled);
+    if (disabled) {
+      // Immediately revoke active sessions on offboarding
+      await supabaseAdmin.auth.admin
+        .signOut(data.user.id, "global")
+        .catch((err) => console.warn("Session revoke warning:", err));
+    }
     const sale = await updateSaleAdministrator(data.user.id, administrator);
     return new Response(
       JSON.stringify({
@@ -424,7 +430,7 @@ Deno.serve(async (req: Request) =>
     AuthMiddleware(req, async (req) =>
       UserMiddleware(req, async (req, user) => {
         const currentUserSale = await getUserSale(user);
-        if (!currentUserSale) {
+        if (!currentUserSale || currentUserSale.disabled) {
           return createErrorResponse(401, "Unauthorized");
         }
 

@@ -8,6 +8,19 @@ import type {
   DEAL_CREATED,
   DEAL_NOTE_CREATED,
 } from "./consts";
+import type {
+  CdsSyncStatus,
+  ConsultantFeeMode,
+  CustomerVatTreatment,
+  Durchfuehrungsform,
+  Geschaeftstyp,
+  LeadQuelle,
+  OfferStatus,
+  OfferTemplateType,
+  Rechnungstraeger,
+  SupplierCategory,
+  SupplierStatus,
+} from "./ewu/ewuOptions";
 
 export type SignUpData = {
   email: string;
@@ -103,6 +116,9 @@ export type Contact = {
   phone_jsonb: PhoneNumberAndType[];
   nb_tasks?: number;
   company_name?: string;
+  lead_quelle?: LeadQuelle;
+  linkedin_import_message?: string | null;
+  linkedin_imported_at?: string | null;
 } & Pick<RaRecord, "id">;
 
 export type ContactNote = {
@@ -128,6 +144,31 @@ export type Deal = {
   expected_closing_date: string | null;
   sales_id: Identifier;
   index: number;
+  geschaeftstyp?: Geschaeftstyp;
+  durchfuehrungsform?: Durchfuehrungsform;
+  lead_quelle?: LeadQuelle;
+  rechnungstraeger?: Rechnungstraeger;
+  consultant_id?: string | null;
+  sourced_by_consultant_id?: string | null;
+  service_from?: string | null;
+  service_to?: string | null;
+  consultant_fee_mode?: ConsultantFeeMode;
+  consultant_net_rate_eur?: number | null;
+  consultant_share_percent?: number | null;
+  acquisition_bonus_net_eur?: number | null;
+  customer_vat_treatment?: CustomerVatTreatment;
+  cds_line_items?: Array<{
+    item_type: "einzelcoaching" | "gruppe_workshop" | "pauschale";
+    description: string;
+    unit: "ue" | "hour" | "day" | "flat";
+    quantity: number;
+    customer_unit_net_eur: number;
+    customer_vat_rate_percent: number;
+  }>;
+  cds_project_id?: string | null;
+  cds_synced_at?: string | null;
+  cds_sync_status?: CdsSyncStatus;
+  cds_sync_error?: string | null;
 } & Pick<RaRecord, "id">;
 
 export type DealNote = {
@@ -139,6 +180,62 @@ export type DealNote = {
 
   // This is defined for compatibility with `ContactNote`
   status?: undefined;
+} & Pick<RaRecord, "id">;
+
+export type Supplier = {
+  created_at?: string;
+  updated_at?: string;
+  name: string;
+  category: SupplierCategory;
+  contact_name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  website?: string | null;
+  address?: string | null;
+  zipcode?: string | null;
+  city?: string | null;
+  country?: string | null;
+  terms?: string | null;
+  status: SupplierStatus;
+  notes?: string | null;
+  documents?: AttachmentNote[];
+  sales_id?: Identifier;
+} & Pick<RaRecord, "id">;
+
+export type OfferLineItem = {
+  description: string;
+  unit: "UE" | "Tag" | "Std" | "Pauschale";
+  quantity: number;
+  unit_price: number;
+};
+
+export type OfferConceptSections = {
+  anschreiben?: string;
+  ziele?: string;
+  module?: string;
+  methodik?: string;
+  tagesablauf?: string;
+  kurzprofil?: string;
+};
+
+export type Offer = {
+  created_at?: string;
+  updated_at?: string;
+  deal_id: Identifier;
+  sales_id?: Identifier;
+  offer_number: string;
+  version: number;
+  template_type: OfferTemplateType;
+  rechnungstraeger: Rechnungstraeger;
+  status: OfferStatus;
+  title: string;
+  valid_until?: string | null;
+  line_items: OfferLineItem[];
+  concept_sections: OfferConceptSections;
+  net_total: number;
+  vat_rate: number;
+  gross_total: number;
+  pdf_attachment?: Partial<RAFile> | null;
 } & Pick<RaRecord, "id">;
 
 export type Tag = {

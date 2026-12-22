@@ -25,6 +25,8 @@ const Header = () => {
     currentPath = "/companies";
   } else if (matchPath("/deals/*", location.pathname)) {
     currentPath = "/deals";
+  } else if (matchPath("/suppliers/*", location.pathname)) {
+    currentPath = "/suppliers";
   } else {
     currentPath = false;
   }
@@ -79,6 +81,15 @@ const Header = () => {
                     to="/deals"
                     isActive={currentPath === "/deals"}
                   />
+                  <CanAccess resource="suppliers" action="list">
+                    <NavigationTab
+                      label={translate("resources.suppliers.name", {
+                        smart_count: 2,
+                      })}
+                      to="/suppliers"
+                      isActive={currentPath === "/suppliers"}
+                    />
+                  </CanAccess>
                 </nav>
               </div>
               <div className="flex items-center">
@@ -93,7 +104,9 @@ const Header = () => {
                   <CanAccess resource="configuration" action="edit">
                     <SettingsMenu />
                   </CanAccess>
-                  <ImportFromJsonMenuItem />
+                  <CanAccess resource="import" action="create">
+                    <ImportFromJsonMenuItem />
+                  </CanAccess>
                   <ChangelogMenuItem />
                 </UserMenu>
               </div>

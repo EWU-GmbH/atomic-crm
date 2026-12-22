@@ -8,13 +8,6 @@ import { getCandidateNames, type WebhookPayload } from "./candidateNames.ts";
 const ATTACHMENTS_BUCKET =
   Deno.env.get("VITE_ATTACHMENTS_BUCKET") || "attachments";
 
-// The note triggers call this function when a note is updated or deleted,
-// sending the note as it was before the change.
-//
-// Any logged-in user can call this endpoint with a made-up payload, so the
-// payload is not trusted: its attachments are only files we *may* delete.
-// Each of them is deleted only if no row of the database still uses it.
-// At worst, a caller can delete files that nothing uses anymore.
 const deleteNoteAttachments = async (req: Request) => {
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method Not Allowed" }, 405);
@@ -63,23 +56,15 @@ Deno.serve(async (req: Request) =>
   AuthMiddleware(req, async (req: Request) => deleteNoteAttachments(req)),
 );
 
-// Returns the files that no row uses anymore, among the given ones.
-//
-// A file counts as used when its number (`0.8262106278726917` for
-// `0.8262106278726917.pdf`) appears anywhere in one of the columns listed in
-// `refs`. We search for the number only, because the extension may be
-// URL-encoded in a stored URL.
-//
-// This runs after the note change is saved, so the edited note is checked with
-// its new attachments: a file the note still has is kept.
-//
-// Every column that can hold uploaded files MUST be listed in `refs`. Otherwise,
-// a file used both by a note and by that column gets deleted when the note
-// drops it.
 const getUnreferencedNames = async (names: string[]): Promise<string[]> => {
   const { rows } = await sql<{ name: string }>`
     with candidates as (
-      select name, substring(name from '^0\\.[0-9]+') as stem
+      select
+        name,
+        coalesce(
+          substring(name from '^0\\.[0-9]+'),
+          regexp_replace(name, '\\.[^./]*$', '')
+        ) as stem
       from jsonb_array_elements_text(${JSON.stringify(names)}::jsonb) as name
     ),
     refs as (
@@ -89,6 +74,8 @@ const getUnreferencedNames = async (names: string[]): Promise<string[]> => {
       union all select avatar::text from public.contacts
       union all select avatar::text from public.sales
       union all select config::text from public.configuration
+      union all select pdf_attachment::text from public.offers where pdf_attachment is not null
+      union all select documents::text from public.suppliers where documents is not null
     )
     select c.name
     from candidates c
