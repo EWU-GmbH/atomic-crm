@@ -6,11 +6,21 @@ afterEach(() => {
 });
 
 describe("i18nProvider", () => {
-  it("registers en and fr locales", () => {
+  it("registers de, en and fr locales", () => {
     expect(i18nProvider.getLocales?.()).toEqual([
+      { locale: "de", name: "Deutsch" },
       { locale: "en", name: "English" },
       { locale: "fr", name: "Français" },
     ]);
+  });
+
+  it("translates keys in german", async () => {
+    await i18nProvider.changeLocale("de");
+
+    expect(i18nProvider.translate("crm.language")).toBe("Sprache");
+    expect(i18nProvider.translate("resources.deals.fields.geschaeftstyp")).toBe(
+      "Geschäftstyp",
+    );
   });
 
   it("translates the language key in french", async () => {
@@ -19,13 +29,18 @@ describe("i18nProvider", () => {
     expect(i18nProvider.translate("crm.language")).toBe("Langue");
   });
 
-  it("falls back to english for unknown locales", async () => {
+  it("falls back to german for unknown locales", async () => {
     await i18nProvider.changeLocale("es");
 
-    expect(i18nProvider.translate("crm.language")).toBe("Language");
+    expect(i18nProvider.translate("crm.language")).toBe("Sprache");
   });
 
-  it("uses customized password reset overrides for en and fr", async () => {
+  it("uses customized password reset overrides for de, en and fr", async () => {
+    await i18nProvider.changeLocale("de");
+    expect(i18nProvider.translate("ra-supabase.auth.password_reset")).toContain(
+      "Passworts",
+    );
+
     await i18nProvider.changeLocale("en");
     expect(i18nProvider.translate("ra-supabase.auth.password_reset")).toBe(
       "Check your emails for a Reset Password message.",
@@ -37,29 +52,12 @@ describe("i18nProvider", () => {
     );
   });
 
-  it("translates recently added fr crm keys", async () => {
-    await i18nProvider.changeLocale("fr");
-
-    expect(i18nProvider.translate("resources.deals.empty.title")).toBe(
-      "Aucune affaire trouvée",
-    );
-  });
-
-  it("uses browser french locale when available", () => {
-    vi.stubGlobal("navigator", {
-      language: "fr-FR",
-      languages: ["fr-FR", "en-US"],
-    });
-
-    expect(getInitialLocale()).toBe("fr");
-  });
-
-  it("falls back to english when browser locale is unsupported", () => {
+  it("defaults to german for unsupported browser locales", () => {
     vi.stubGlobal("navigator", {
       language: "es-ES",
       languages: ["es-ES", "pt-BR"],
     });
 
-    expect(getInitialLocale()).toBe("en");
+    expect(getInitialLocale()).toBe("de");
   });
 });

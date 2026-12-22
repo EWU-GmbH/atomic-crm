@@ -69,12 +69,12 @@ const getSale = async () => {
 
   const { data: dataSale, error: errorSale } = await getSupabaseClient()
     .from("sales")
-    .select("id, first_name, last_name, avatar, administrator")
+    .select("id, first_name, last_name, avatar, administrator, disabled")
     .match({ user_id: dataSession?.session?.user.id })
     .single();
 
-  // Shouldn't happen either as all users are sales but just in case
-  if (dataSale == null || errorSale) {
+  // Block disabled/offboarded users immediately on the client as well
+  if (dataSale == null || errorSale || dataSale.disabled) {
     return undefined;
   }
 

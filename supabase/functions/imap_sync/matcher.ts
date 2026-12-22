@@ -1,0 +1,101 @@
+export interface ImapEmailPayload {
+  message_id: string;
+  mailbox: string;
+  direction: "inbound" | "outbound";
+  from_email: string;
+  to_emails: string[];
+  subject: string;
+  text_body: string;
+  received_at: string;
+}
+
+export interface ContactCandidate {
+  id: number;
+  sales_id: number;
+  email_jsonb: Array<{ email: string; type?: string }> | null;
+}
+
+export function normalizeEmail(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+export function isBlockedAddress(
+  addresses: string[],
+  blocklistPatterns: string[],
+): string | null {
+  const normalizedPatterns = blocklistPatterns
+    .map((pattern) => pattern.trim().toLowerCase())
+    .filter(Boolean);
+
+  for (const rawAddress of addresses) {
+    const address = normalizeEmail(rawAddress);
+    for (const pattern of normalizedPatterns) {
+      if (address.includes(pattern)) {
+        return pattern;
+      }
+    }
+  }
+  return null;
+}
+
+export function extractCounterpartyEmails(
+  payload: Pick<
+    ImapEmailPayload,
+    "mailbox" | "direction" | "from_email" | "to_emails"
+  >,
+): string[] {
+  const mailbox = normalizeEmail(payload.mailbox);
+  const candidates =
+    payload.direction === "inbound" ? [payload.from_email] : payload.to_emails;
+
+  return Array.from(
+    new Set(
+      candidates
+        .map(normalizeEmail)
+        .filter((email) => email.includes("@") && email !== mailbox),
+    ),
+  );
+}
+
+/**
+ * Matches an email strictly within the mailbox owner's sales_id scope
+ * so freelancers never receive notes from another freelancer's contacts.
+ */
+export function matchContactForSales(
+  counterpartyEmails: string[],
+  salesId: number,
+  contacts: ContactCandidate[],
+): ContactCandidate | null {
+  const emailSet = new Set(counterpartyEmails.map(normalizeEmail));
+  if (emailSet.size === 0) return null;
+
+  for (const contact of contacts) {
+    if (contact.sales_id !== salesId) continue;
+    const contactEmails = (contact.email_jsonb ?? []).map((entry) =>
+      normalizeEmail(entry.email),
+    );
+    if (contactEmails.some((email) => emailSet.has(email))) {
+      return contact;
+    }
+  }
+  return null;
+}
+
+export function formatImapNoteText(
+  payload: Pick<
+    ImapEmailPayload,
+    "direction" | "from_email" | "to_emails" | "subject" | "text_body"
+  >,
+): string {
+  const directionLabel =
+    payload.direction === "inbound" ? "E-Mail-Eingang" : "E-Mail-Ausgang";
+  const subject = payload.subject?.trim() || "(ohne Betreff)";
+  const body = (payload.text_body ?? "").trim().slice(0, 8000);
+  const recipients = payload.to_emails.join(", ");
+  return [
+    `**${directionLabel}: ${subject}**`,
+    `Von: ${payload.from_email} | An: ${recipients}`,
+    "",
+    body,
+  ].join("\n");
+}

@@ -100,6 +100,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/tags/getTagStyle.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/tags/colors.ts",
           "type": "registry:component"
         },
@@ -125,6 +129,30 @@
         },
         {
           "path": "src/components/atomic-crm/tags/RoundButton.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/suppliers/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/suppliers/SupplierShow.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/suppliers/SupplierList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/suppliers/SupplierInputs.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/suppliers/SupplierEdit.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/suppliers/SupplierCreate.tsx",
           "type": "registry:component"
         },
         {
@@ -360,6 +388,14 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/commons/germanRaMessages.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/commons/germanCrmMessages.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/commons/frenchCrmMessages.ts",
           "type": "registry:component"
         },
@@ -377,6 +413,14 @@
         },
         {
           "path": "src/components/atomic-crm/providers/commons/activity.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/offers/offerUtils.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/offers/OfferBuilderDialog.tsx",
           "type": "registry:component"
         },
         {
@@ -600,6 +644,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/ewu/ewuOptions.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/stages.ts",
           "type": "registry:component"
         },
@@ -769,6 +817,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/TagsList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/LinkedInImportDialog.tsx",
           "type": "registry:component"
         },
         {

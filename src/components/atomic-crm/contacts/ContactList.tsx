@@ -1,6 +1,7 @@
 import jsonExport from "jsonexport/dist";
 import { useEffect } from "react";
 import {
+  CanAccess,
   downloadCSV,
   InfiniteListBase,
   useGetIdentity,
@@ -22,6 +23,7 @@ import type { Company, Contact, Sale, Tag } from "../types";
 import { BulkTagButton } from "./BulkTagButton";
 import { ContactEmpty } from "./ContactEmpty";
 import { DataImportButton } from "../dataImport/DataImportButton";
+import { LinkedInImportDialog } from "./LinkedInImportDialog";
 import {
   ContactListContent,
   ContactListContentMobile,
@@ -81,7 +83,9 @@ const ContactBulkActionButtons = () => (
   <>
     <SelectAllButton />
     <BulkTagButton />
-    <BulkExportButton />
+    <CanAccess resource="contacts" action="export">
+      <BulkExportButton />
+    </CanAccess>
     <BulkDeleteButton />
   </>
 );
@@ -89,8 +93,11 @@ const ContactBulkActionButtons = () => (
 const ContactListActions = () => (
   <TopToolbar>
     <SortButton fields={["first_name", "last_name", "last_seen"]} />
+    <LinkedInImportDialog />
     <DataImportButton resource="contacts" />
-    <ExportButton exporter={exporter} />
+    <CanAccess resource="contacts" action="export">
+      <ExportButton exporter={exporter} />
+    </CanAccess>
     <CreateButton />
   </TopToolbar>
 );

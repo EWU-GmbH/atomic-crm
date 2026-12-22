@@ -334,6 +334,11 @@ export const createDataProvider = ({
       });
       return (data?.config as ConfigurationContextValue) ?? {};
     },
+    cdsHandoff: async (dealId: Identifier) => ({
+      status: "ready",
+      dry_run: true,
+      atomic_crm_deal_id: Number(dealId),
+    }),
     updateConfiguration: async (
       config: ConfigurationContextValue,
     ): Promise<ConfigurationContextValue> => {

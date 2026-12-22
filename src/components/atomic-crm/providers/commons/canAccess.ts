@@ -27,5 +27,15 @@ export const canAccess = <
     return false;
   }
 
+  // Phase 1: central suppliers & bulk JSON import are admin-only
+  if (params.resource === "suppliers" || params.resource === "import") {
+    return false;
+  }
+
+  // Freelancer export protection: disable bulk CSV/JSON exports for non-admins
+  if (params.action === "export") {
+    return false;
+  }
+
   return true;
 };

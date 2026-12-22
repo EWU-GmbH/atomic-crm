@@ -4,7 +4,9 @@ import type {
   ContactNote,
   Deal,
   DealNote,
+  Offer,
   Sale,
+  Supplier,
   Tag,
   Task,
 } from "../../../types";
@@ -16,6 +18,8 @@ export interface Db {
   contact_notes: ContactNote[];
   deals: Deal[];
   deal_notes: DealNote[];
+  suppliers: Supplier[];
+  offers: Offer[];
   sales: Sale[];
   tags: Tag[];
   tasks: Task[];

@@ -85,6 +85,7 @@ export const englishCrmMessages = {
         background: "Background info (bio, how you met, etc)",
         has_newsletter: "Has newsletter",
         sales_id: "Account manager",
+        lead_quelle: "Lead source",
       },
       action: {
         add: "Add contact",
@@ -194,6 +195,11 @@ export const englishCrmMessages = {
         amount: "Budget",
         expected_closing_date: "Expected closing date",
         stage: "Stage",
+        geschaeftstyp: "Business type",
+        durchfuehrungsform: "Delivery format",
+        lead_quelle: "Lead source",
+        rechnungstraeger: "Billing entity",
+        consultant_id: "Consultant (CDS ID)",
       },
       action: {
         back_to_deal: "Back to deal",
@@ -202,6 +208,7 @@ export const englishCrmMessages = {
       },
       field_categories: {
         misc: "Misc",
+        ewu: "EWU Order Data (CDS Mandatory)",
       },
       filters: {
         only_mine: "Only deals I manage",
@@ -233,6 +240,32 @@ export const englishCrmMessages = {
       },
       invalid_date: "Invalid date",
       no_closing_date: "No closing date",
+    },
+    suppliers: {
+      name: "Supplier |||| Suppliers",
+      fields: {
+        name: "Supplier name",
+        category: "Category",
+        contact_name: "Contact person",
+        email: "Email",
+        phone: "Phone",
+        website: "Website",
+        address: "Address",
+        zipcode: "Zip code",
+        city: "City",
+        country: "Country",
+        terms: "Terms / Framework contract",
+        status: "Status",
+        notes: "Notes",
+      },
+      action: {
+        new: "New supplier",
+        create: "Create supplier",
+        edit: "Edit supplier",
+      },
+    },
+    offers: {
+      name: "Offer |||| Offers",
     },
     notes: {
       name: "Note |||| Notes",

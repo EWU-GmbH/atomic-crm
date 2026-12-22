@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { InputProps } from "ra-core";
 import {
+  CanAccess,
   useCanAccess,
   useGetIdentity,
   useListContext,
@@ -128,7 +129,9 @@ const DealActions = () => (
   <TopToolbar>
     <FilterButton />
     <DataImportButton resource="deals" />
-    <ExportButton />
+    <CanAccess resource="deals" action="export">
+      <ExportButton />
+    </CanAccess>
     <CreateButton label="resources.deals.action.new" />
   </TopToolbar>
 );
