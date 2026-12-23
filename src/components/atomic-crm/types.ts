@@ -342,3 +342,53 @@ export type SearchResult = {
   /** The searched fields, to show and highlight where the query matched. */
   content: string | null;
 };
+
+export type MailboxRecord = {
+  id: number;
+  created_at: string;
+  updated_at: string;
+  email_address: string;
+  display_name: string | null;
+  provider: "imap" | "m365_graph";
+  sync_runtime: "railway_imap" | "edge_graph";
+  status: "active" | "paused" | "error";
+  is_shared: boolean;
+  owner_sales_id: number | null;
+  imap_host: string;
+  imap_port: number;
+  initial_lookback_days: number;
+  sync_cursor: Record<string, unknown>;
+  last_sync_at: string | null;
+  last_success_at: string | null;
+  last_error_at: string | null;
+  last_error_kind: string | null;
+  sync_error: string | null;
+  consecutive_sync_failures: number;
+};
+
+export type EmailMessageRecord = {
+  id: number;
+  created_at: string;
+  updated_at: string;
+  mailbox_id: number | null;
+  mailbox: string;
+  provider_message_id: string;
+  internet_message_id: string | null;
+  folder_name: string;
+  direction: "inbound" | "outbound";
+  from_email: string;
+  to_emails: string[];
+  cc_emails: string[];
+  subject: string;
+  body_text: string;
+  body_preview: string;
+  received_at: string;
+  matched_contact_id: number | null;
+  matched_deal_id: number | null;
+  contact_note_id: number | null;
+  sales_id: number | null;
+  match_status: "matched" | "unmatched" | "blocked";
+  matched_by: string | null;
+  manual_override: boolean;
+  has_attachments: boolean;
+};

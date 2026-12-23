@@ -28,7 +28,12 @@ export const canAccess = <
   }
 
   // Phase 1: central suppliers & bulk JSON import are admin-only
-  if (params.resource === "suppliers" || params.resource === "import") {
+  if (
+    params.resource === "suppliers" ||
+    params.resource === "import" ||
+    params.resource === "mailboxes" ||
+    params.resource === "email_messages"
+  ) {
     return false;
   }
 
