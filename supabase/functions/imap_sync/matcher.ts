@@ -7,6 +7,13 @@ export interface ImapEmailPayload {
   subject: string;
   text_body: string;
   received_at: string;
+  provider_message_id?: string | null;
+  internet_message_id?: string | null;
+  folder_name?: string | null;
+  cc_emails?: string[] | null;
+  body_preview?: string | null;
+  has_attachments?: boolean | null;
+  raw_headers?: Record<string, string> | null;
 }
 
 export interface ContactCandidate {
@@ -140,6 +147,13 @@ export function matchContactForSharedMailbox(
   }
 
   return { status: "ambiguous", matchingSalesIds: distinctSalesIds };
+}
+
+export function buildBodyPreview(text: string, maxLength = 240): string {
+  return String(text ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLength);
 }
 
 export function formatImapNoteText(

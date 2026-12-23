@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
 import {
+  buildBodyPreview,
   extractCounterpartyEmails,
   formatImapNoteText,
   isBlockedAddress,
@@ -22,6 +23,59 @@ const jsonResponse = (data: unknown, status = 200) =>
     status,
     headers: { "Content-Type": "application/json" },
   });
+
+function isMissingRelation(error: { code?: string } | null | undefined): boolean {
+  return error?.code === "42P01" || error?.code === "PGRST205";
+}
+
+async function persistEmailMessage(params: {
+  mailboxId: number | null;
+  mailbox: string;
+  payload: ImapEmailPayload;
+  receivedAt: string;
+  matchStatus: "matched" | "unmatched" | "blocked";
+  matchedBy: string | null;
+  matchedContactId: number | null;
+  contactNoteId: number | null;
+  salesId: number | null;
+}) {
+  const providerMessageId =
+    params.payload.provider_message_id?.trim() || params.payload.message_id;
+  const textBody = (params.payload.text_body ?? "").slice(0, 12_000);
+  const bodyPreview =
+    params.payload.body_preview?.trim() || buildBodyPreview(textBody);
+
+  const { error } = await supabaseAdmin.from("email_messages").upsert(
+    {
+      mailbox_id: params.mailboxId,
+      mailbox: params.mailbox,
+      provider_message_id: providerMessageId,
+      internet_message_id:
+        params.payload.internet_message_id?.trim() || params.payload.message_id,
+      folder_name: params.payload.folder_name?.trim() || "INBOX",
+      direction: params.payload.direction ?? "inbound",
+      from_email: params.payload.from_email,
+      to_emails: params.payload.to_emails ?? [],
+      cc_emails: params.payload.cc_emails ?? [],
+      subject: params.payload.subject ?? "",
+      body_text: textBody,
+      body_preview: bodyPreview,
+      received_at: params.receivedAt,
+      matched_contact_id: params.matchedContactId,
+      contact_note_id: params.contactNoteId,
+      sales_id: params.salesId,
+      match_status: params.matchStatus,
+      matched_by: params.matchedBy,
+      has_attachments: Boolean(params.payload.has_attachments),
+      raw_headers: params.payload.raw_headers ?? {},
+    },
+    { onConflict: "mailbox,provider_message_id" },
+  );
+
+  if (error && !isMissingRelation(error)) {
+    console.error("[imap_sync] failed to persist email_messages row:", error.message);
+  }
+}
 
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") {
@@ -54,6 +108,8 @@ Deno.serve(async (req: Request) => {
     );
   }
 
+  const receivedAt = payload.received_at ?? new Date().toISOString();
+
   // 1. Deduplication by Message-ID
   const { data: existingLog } = await supabaseAdmin
     .from("email_sync_logs")
@@ -67,7 +123,24 @@ Deno.serve(async (req: Request) => {
 
   const mailbox = normalizeEmail(payload.mailbox);
 
-  // 2. Resolve active mailbox owner (primary or secondary_emails) or approved shared mailbox
+  // 2. Load optional mailbox registry record (CDS concept)
+  let mailboxRecord: {
+    id: number;
+    owner_sales_id: number | null;
+    is_shared: boolean;
+    status: string;
+  } | null = null;
+  const { data: mbData, error: mbError } = await supabaseAdmin
+    .from("mailboxes")
+    .select("id, owner_sales_id, is_shared, status")
+    .eq("email_address", mailbox)
+    .maybeSingle();
+
+  if (!mbError && mbData) {
+    mailboxRecord = mbData;
+  }
+
+  // 3. Resolve active mailbox owner (primary/secondary_emails/mailbox registry) or shared mailbox
   const { data: salesRows, error: salesError } = await supabaseAdmin
     .from("sales")
     .select("id, email, secondary_emails, administrator, disabled")
@@ -78,23 +151,28 @@ Deno.serve(async (req: Request) => {
   }
 
   const activeSales = salesRows ?? [];
-  const ownerSale = activeSales.find((sale) => {
-    const emails = [
-      sale.email,
-      ...(Array.isArray(sale.secondary_emails) ? sale.secondary_emails : []),
-    ].map((e: string) => normalizeEmail(e));
-    return emails.includes(mailbox);
-  });
+  const ownerSale =
+    (mailboxRecord?.owner_sales_id != null
+      ? activeSales.find((sale) => Number(sale.id) === Number(mailboxRecord?.owner_sales_id))
+      : undefined) ??
+    activeSales.find((sale) => {
+      const emails = [
+        sale.email,
+        ...(Array.isArray(sale.secondary_emails) ? sale.secondary_emails : []),
+      ].map((e: string) => normalizeEmail(e));
+      return emails.includes(mailbox);
+    });
 
-  const isSharedMailbox = !ownerSale && SHARED_MAILBOXES.has(mailbox);
-  if (!ownerSale && !isSharedMailbox) {
+  const isSharedMailbox =
+    !ownerSale && (SHARED_MAILBOXES.has(mailbox) || Boolean(mailboxRecord?.is_shared));
+  if (!ownerSale && !isSharedMailbox && !mailboxRecord) {
     return jsonResponse(
       { status: "ignored", reason: "no_active_sales_for_mailbox" },
       202,
     );
   }
 
-  // 3. Check blocklist
+  // 4. Check blocklist
   const { data: blocklistRows } = await supabaseAdmin
     .from("email_sync_blocklist")
     .select("pattern");
@@ -103,6 +181,18 @@ Deno.serve(async (req: Request) => {
   const blockedPattern = isBlockedAddress(counterpartyEmails, patterns);
 
   if (blockedPattern) {
+    await persistEmailMessage({
+      mailboxId: mailboxRecord?.id ?? null,
+      mailbox,
+      payload,
+      receivedAt,
+      matchStatus: "blocked",
+      matchedBy: `blocklist:${blockedPattern}`,
+      matchedContactId: null,
+      contactNoteId: null,
+      salesId: ownerSale?.id ?? null,
+    });
+
     await supabaseAdmin.from("email_sync_logs").insert({
       message_id: payload.message_id,
       mailbox,
@@ -110,7 +200,7 @@ Deno.serve(async (req: Request) => {
       from_email: payload.from_email,
       to_emails: payload.to_emails ?? [],
       subject: payload.subject ?? null,
-      received_at: payload.received_at ?? new Date().toISOString(),
+      received_at: receivedAt,
       sales_id: ownerSale?.id ?? null,
       status: "blocked",
       error_message: `Blocked by pattern: ${blockedPattern}`,
@@ -118,10 +208,11 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ status: "blocked", pattern: blockedPattern });
   }
 
-  // 4. Match contact strictly within ownerSale.id or safely via shared mailbox fallback
+  // 5. Match contact strictly within ownerSale.id or safely via shared mailbox fallback
   let matchedContact: ContactCandidate | null = null;
   let targetSalesId: number | null = ownerSale?.id ?? null;
   let unmatchedReason: string | null = null;
+  let matchedBy: string | null = null;
 
   if (ownerSale) {
     const { data: contacts, error: contactsError } = await supabaseAdmin
@@ -138,6 +229,9 @@ Deno.serve(async (req: Request) => {
       ownerSale.id,
       (contacts ?? []) as ContactCandidate[],
     );
+    if (matchedContact) {
+      matchedBy = "contact_email";
+    }
   } else {
     const { data: contacts, error: contactsError } = await supabaseAdmin
       .from("contacts")
@@ -161,12 +255,25 @@ Deno.serve(async (req: Request) => {
     if (sharedResult.status === "matched") {
       matchedContact = sharedResult.contact;
       targetSalesId = sharedResult.contact.sales_id;
+      matchedBy = "shared_mailbox_contact_email";
     } else if (sharedResult.status === "ambiguous") {
       unmatchedReason = "ambiguous_shared_mailbox";
     }
   }
 
   if (!matchedContact || targetSalesId == null) {
+    await persistEmailMessage({
+      mailboxId: mailboxRecord?.id ?? null,
+      mailbox,
+      payload,
+      receivedAt,
+      matchStatus: "unmatched",
+      matchedBy: unmatchedReason,
+      matchedContactId: null,
+      contactNoteId: null,
+      salesId: targetSalesId,
+    });
+
     await supabaseAdmin.from("email_sync_logs").insert({
       message_id: payload.message_id,
       mailbox,
@@ -174,7 +281,7 @@ Deno.serve(async (req: Request) => {
       from_email: payload.from_email,
       to_emails: payload.to_emails ?? [],
       subject: payload.subject ?? null,
-      received_at: payload.received_at ?? new Date().toISOString(),
+      received_at: receivedAt,
       sales_id: targetSalesId,
       status: "unmatched",
       error_message: unmatchedReason,
@@ -185,7 +292,7 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  // 5. Create contact_note
+  // 6. Create contact_note
   const noteText = formatImapNoteText(payload);
   const { data: createdNote, error: noteError } = await supabaseAdmin
     .from("contact_notes")
@@ -193,7 +300,7 @@ Deno.serve(async (req: Request) => {
       contact_id: matchedContact.id,
       sales_id: targetSalesId,
       text: noteText,
-      date: payload.received_at ?? new Date().toISOString(),
+      date: receivedAt,
     })
     .select("id")
     .single();
@@ -202,6 +309,18 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: "Failed to create contact note" }, 500);
   }
 
+  await persistEmailMessage({
+    mailboxId: mailboxRecord?.id ?? null,
+    mailbox,
+    payload,
+    receivedAt,
+    matchStatus: "matched",
+    matchedBy,
+    matchedContactId: matchedContact.id,
+    contactNoteId: createdNote.id,
+    salesId: targetSalesId,
+  });
+
   await supabaseAdmin.from("email_sync_logs").insert({
     message_id: payload.message_id,
     mailbox,
@@ -209,7 +328,7 @@ Deno.serve(async (req: Request) => {
     from_email: payload.from_email,
     to_emails: payload.to_emails ?? [],
     subject: payload.subject ?? null,
-    received_at: payload.received_at ?? new Date().toISOString(),
+    received_at: receivedAt,
     matched_contact_id: matchedContact.id,
     contact_note_id: createdNote.id,
     sales_id: targetSalesId,

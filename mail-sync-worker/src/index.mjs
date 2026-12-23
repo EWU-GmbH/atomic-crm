@@ -1,10 +1,19 @@
 import http from "node:http";
+import { parseCsvSet, resolveImapAccounts } from "./accountResolver.mjs";
 import { syncMailboxAccount } from "./imapClient.mjs";
 
 const IMAP_SYNC_URL = process.env.ATOMIC_CRM_IMAP_SYNC_URL;
 const IMAP_SYNC_SECRET = process.env.IMAP_SYNC_SHARED_SECRET;
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const MAILCHEAP_IMAP_MASTER_PASS = process.env.MAILCHEAP_IMAP_MASTER_PASS || "";
+const USE_DB_MAILBOXES = process.env.MAIL_SYNC_USE_DB_MAILBOXES === "true";
+const DEFAULT_IMAP_HOST = process.env.MAIL_SYNC_DEFAULT_HOST || "server.ewu.email";
+const DEFAULT_IMAP_PORT = Number(process.env.MAIL_SYNC_DEFAULT_PORT || 993);
+const EXCLUDED_ADDRESSES = parseCsvSet(process.env.MAIL_SYNC_EXCLUDED_ADDRESSES);
+const EXCLUDED_DOMAINS = parseCsvSet(
+  process.env.MAIL_SYNC_EXCLUDED_DOMAINS || "businesswisser.de",
+);
 const POLL_INTERVAL_MS = Math.max(
   30_000,
   Number(process.env.MAIL_SYNC_POLL_INTERVAL_MS || 120_000),
@@ -30,7 +39,7 @@ let lastCycleError = null;
 let lastAccountSummaries = [];
 let configuredAccountCount = 0;
 
-function loadAccountsFromEnv() {
+function loadEnvAccounts() {
   const raw = process.env.MAIL_SYNC_ACCOUNTS_JSON;
   if (!raw) return [];
   const parsed = JSON.parse(raw);
@@ -38,6 +47,66 @@ function loadAccountsFromEnv() {
     throw new Error("MAIL_SYNC_ACCOUNTS_JSON must be a JSON array");
   }
   return parsed;
+}
+
+async function loadDbMailboxes() {
+  if (!USE_DB_MAILBOXES) return [];
+  const url = new URL(`${SUPABASE_URL}/rest/v1/mailboxes`);
+  url.searchParams.set("provider", "eq.imap");
+  url.searchParams.set("status", "eq.active");
+  url.searchParams.set("sync_runtime", "eq.railway_imap");
+  url.searchParams.set("order", "email_address.asc");
+
+  const res = await fetch(url, {
+    headers: {
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    },
+  });
+
+  if (!res.ok) {
+    throw new Error(`Failed to load mailboxes (${res.status})`);
+  }
+
+  return await res.json();
+}
+
+async function updateMailboxHealth(account, summary) {
+  if (!account.mailboxId) return;
+  const nowIso = new Date().toISOString();
+  const patch = summary.hadError
+    ? {
+        last_sync_at: nowIso,
+        last_error_at: nowIso,
+        last_error_kind: summary.errorClass || "unknown",
+        sync_error: summary.errorMessage || "IMAP sync error",
+        consecutive_sync_failures: Number(account.consecutiveSyncFailures ?? 0) + 1,
+      }
+    : {
+        last_sync_at: nowIso,
+        last_success_at: nowIso,
+        last_error_kind: null,
+        sync_error: null,
+        consecutive_sync_failures: 0,
+      };
+
+  const url = new URL(`${SUPABASE_URL}/rest/v1/mailboxes`);
+  url.searchParams.set("id", `eq.${account.mailboxId}`);
+
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    },
+    body: JSON.stringify(patch),
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`Failed to update mailbox health (${res.status}): ${text}`);
+  }
 }
 
 async function loadCursor(mailbox, folder) {
@@ -110,12 +179,23 @@ async function runSyncCycle() {
   lastCycleError = null;
 
   try {
-    const accounts = loadAccountsFromEnv();
+    const envAccounts = loadEnvAccounts();
+    const dbMailboxes = await loadDbMailboxes();
+    const accounts = resolveImapAccounts({
+      envAccounts,
+      dbMailboxes,
+      masterPassword: MAILCHEAP_IMAP_MASTER_PASS,
+      defaultHost: DEFAULT_IMAP_HOST,
+      defaultPort: DEFAULT_IMAP_PORT,
+      defaultLookbackDays: INITIAL_LOOKBACK_DAYS,
+      excludedAddresses: EXCLUDED_ADDRESSES,
+      excludedDomains: EXCLUDED_DOMAINS,
+    });
     configuredAccountCount = accounts.length;
 
     if (accounts.length === 0) {
       console.warn(
-        "[imap-worker] MAIL_SYNC_ACCOUNTS_JSON is empty, skipping cycle",
+        "[imap-worker] No active IMAP accounts configured, skipping cycle",
       );
       lastAccountSummaries = [];
       return;
@@ -129,6 +209,7 @@ async function runSyncCycle() {
         loadCursor,
         saveCursor,
         forwardEmail,
+        onMailboxResult: USE_DB_MAILBOXES ? updateMailboxHealth : undefined,
         maxMessagesPerFolder: MAX_MESSAGES_PER_FOLDER,
         initialLookbackDays: INITIAL_LOOKBACK_DAYS,
         dryRun: DRY_RUN,
@@ -162,6 +243,8 @@ function startHealthServer() {
         status: "ok",
         service: "atomic-crm-mail-sync",
         dry_run: DRY_RUN,
+        use_db_mailboxes: USE_DB_MAILBOXES,
+        master_password_configured: Boolean(MAILCHEAP_IMAP_MASTER_PASS),
         poll_interval_ms: POLL_INTERVAL_MS,
         initial_lookback_days: INITIAL_LOOKBACK_DAYS,
         configured_accounts: configuredAccountCount,

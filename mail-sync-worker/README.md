@@ -1,35 +1,30 @@
-# AtomicCRM Mail-Sync Worker (ImapFlow, rein lesend)
+# AtomicCRM Mail-Sync-Worker (`@ewu-web.de` Mailcheap IMAPS)
 
-Dieser Worker synchronisiert freigegebene `@ewu-web.de`-Postfächer bei Mailcheap (`server.ewu.email:993`, IMAPS) rein lesend an die Supabase Edge Function `imap_sync` von AtomicCRM.
+Streng rein lesender Node.js-Worker (`ImapFlow` + `mailparser`) nach dem Muster von `EWU-GmbH/consult-report-hub/mail-sync-railway`.
 
-## Architekturelle Leitplanken (Abstimmung mit Mail-Admin, 22.12.2026)
+## Sicherheits- und Schutzregeln
+- Rein lesend: `getMailboxLock(folder, { readOnly: true })` und `BODY.PEEK[]` (`source: true`). Kein `\Seen`, kein Verschieben, kein Löschen.
+- Fehlerbehandlung gemäß CDS PR #1587: `client.on('error')` **vor** `client.connect()`, `close()` statt `logout()` bei Fehler, `ETIMEOUT` als `transient_network`.
+- Historien-Schutz beim Erstlauf: `MAIL_SYNC_INITIAL_LOOKBACK_DAYS=0` (Standard, Cursor auf `uidNext - 1`). Optional `1..90` Tage per IMAP `SEARCH SINCE`.
+- Ausschluss-Schutz: `MAIL_SYNC_EXCLUDED_DOMAINS` (Standard `businesswisser.de`) und optional `MAIL_SYNC_EXCLUDED_ADDRESSES`.
+- Automatische Ordnererkennung: `INBOX` plus alle auswählbaren `\Sent`-Ordner (`Sent`, `Gesendet`, `INBOX.Sent`, `INBOX.Gesendete Elemente` usw.).
 
-1. **Kein Schreibzugriff auf Postfächer:**
-   - Ordner werden mit `getMailboxLock(folder, { readOnly: true })` geöffnet.
-   - Nachrichten werden ausschließlich per `BODY.PEEK[]` (`source: true` bei Read-Only-Lock) gelesen.
-   - Es wird kein `\Seen`-Flag gesetzt, nichts verschoben und nichts gelöscht.
-2. **Prozessstabilität nach CDS-Fix PR #1587 (15.12.2026):**
-   - `client.on('error', ...)` wird zwingend **vor** `await client.connect()` registriert, damit ein `ETIMEOUT` keinen unbehandelten EventEmitter-Absturz auslöst.
-   - Im Fehlerfall wird `client.close()` statt `client.logout()` aufgerufen.
-   - `ETIMEOUT`/`ETIMEDOUT`/`ECONNRESET`/`EPIPE` werden als `transient_network` klassifiziert; der UID-Cursor bleibt erhalten und alle übrigen Postfächer laufen weiter.
-3. **Historien-Schutz beim Erstlauf (`MAIL_SYNC_INITIAL_LOOKBACK_DAYS`):**
-   - Standard ist `0` (ab Aktivierung): Für noch nicht initialisierte Ordner setzt der Worker den Cursor auf `uidNext - 1`, sodass kein jahrealtes Postfacharchiv importiert wird.
-   - Mit einem Wert `1..90` (z. B. `7`) liest der Worker beim Erstlauf nur Mails ab diesem Stichtag (`SEARCH SINCE` / `SENT SINCE`).
-4. **Automatische Mailcheap-Ordnererkennung:**
-   - Ohne `folders`-Angabe pro Postfach erkennt der Worker `INBOX` und automatisch alle auswählbaren `\Sent`-Ordner (`Sent`, `Sent Items`, `Gesendet`, `INBOX.Sent` usw.).
-5. **Trennung EWU vs. Karriere.Haus:**
-   - `@ewu-web.de` läuft über Mailcheap (`server.ewu.email:993`, IMAPS) mit diesem Worker.
-   - `@karriere.haus` (z. B. `info@karriere.haus`, `jw@karriere.haus`) liegt bei Microsoft 365 und wird **nicht** über Mailcheap-IMAP, sondern separat über Microsoft Graph/M365 angebunden.
-6. **Freigabepflicht:**
-   - Kein Postfach wird ohne ausdrückliche Freigabe durch JW eingebunden. Zugangsdaten liegen ausschließlich als Railway-Secrets (`MAIL_SYNC_ACCOUNTS_JSON`) und niemals im Repository.
+## Login-Format Mailcheap (bestätigt durch Mail-Admin, 23.12.2026)
+- Server: `server.ewu.email:993` (IMAPS, `secure: true`)
+- Login: **vollständige Postfachadresse als `user`** und **aktuelles Masterpasswort als `pass`** (kein Dovecot `user*masteruser`-Suffix).
 
-## Betrieb auf Railway
+## Zwei Betriebsmodi
+1. **Standard (`MAIL_SYNC_USE_DB_MAILBOXES=false`, abwärtskompatibel):** liest Konten aus `MAIL_SYNC_ACCOUNTS_JSON`.
+2. **CDS-Mail-Konzept (`MAIL_SYNC_USE_DB_MAILBOXES=true`):** liest alle aktiven Zeilen aus `public.mailboxes` (`provider='imap'`, `status='active'`, `sync_runtime='railway_imap'`) und verbindet sie mit `MAILCHEAP_IMAP_MASTER_PASS`. Einträge in `MAIL_SYNC_ACCOUNTS_JSON` dienen optional als Override.
 
-- **Root Directory im Railway-Service (`atomic-crm-mail-sync`):** `mail-sync-worker`
-- **Healthcheck:** `GET /health` auf Port `3001` (`PORT`), liefert JSON-Status ohne Zugangsdaten oder E-Mail-Inhalte.
-- **Dry-Run für gefahrlosen Ersttest:** `MAIL_SYNC_DRY_RUN=true` oder `node src/index.mjs --once --dry-run` (verbindet rein lesend, prüft Ordner und UID-Bereiche, schreibt keine Cursor und keine CRM-Notizen).
-- **Geteilte Postfächer (z. B. `info@ewu-web.de` oder `vertrieb@ewu-web.de`):** Zusätzlich in den Supabase-Secrets der Edge Function `imap_sync` über `IMAP_SHARED_MAILBOXES=info@ewu-web.de,vertrieb@ewu-web.de` freischalten.
+## Microsoft 365 (`@karriere.haus`)
+Läuft getrennt über die Edge Function `supabase/functions/m365_graph_sync/` (`provider='m365_graph'`, `sync_runtime='edge_graph'`).
+Vor dem Aktivieren weiterer `@karriere.haus`-Postfächer über `info@karriere.haus` hinaus muss die Azure-App-Richtlinie per Exchange Online PowerShell (`Get-ApplicationAccessPolicy`) geprüft werden.
 
-## Umgebungsvariablen
+## Healthcheck
+`GET :3001/health` liefert JSON mit `status`, `dry_run`, `use_db_mailboxes`, `master_password_configured`, `configured_accounts` und den letzten Postfach-Zusammenfassungen.
 
-Siehe `.env.example` in diesem Verzeichnis.
+## Lokale Prüfung
+```bash
+npm run check
+```

@@ -27,6 +27,8 @@ const Header = () => {
     currentPath = "/deals";
   } else if (matchPath("/suppliers/*", location.pathname)) {
     currentPath = "/suppliers";
+  } else if (matchPath("/mail/*", location.pathname)) {
+    currentPath = "/mail";
   } else {
     currentPath = false;
   }
@@ -88,6 +90,13 @@ const Header = () => {
                       })}
                       to="/suppliers"
                       isActive={currentPath === "/suppliers"}
+                    />
+                  </CanAccess>
+                  <CanAccess resource="mailboxes" action="list">
+                    <NavigationTab
+                      label="E-Mails"
+                      to="/mail"
+                      isActive={currentPath === "/mail"}
                     />
                   </CanAccess>
                 </nav>
