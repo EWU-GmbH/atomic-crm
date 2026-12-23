@@ -49,10 +49,43 @@ export function classifyImapError(error) {
 }
 
 /**
+ * Computes the safe initial last_uid when a folder has no persisted cursor yet
+ * or when UIDVALIDITY changed, preventing accidental ingestion of years of old mail.
+ * - lookbackDays <= 0: start from "now" (uidNext - 1)
+ * - lookbackDays > 0: start directly before the earliest UID matching SEARCH SINCE
+ */
+export function computeInitialLastUid({
+  uidNext,
+  matchingUids = [],
+  lookbackDays = 0,
+}) {
+  const safeUidNext = Number.isFinite(Number(uidNext))
+    ? Math.max(1, Number(uidNext))
+    : 1;
+  const tailUid = Math.max(0, safeUidNext - 1);
+
+  if (!Number.isFinite(Number(lookbackDays)) || Number(lookbackDays) <= 0) {
+    return tailUid;
+  }
+
+  const numeric = (Array.isArray(matchingUids) ? matchingUids : [])
+    .map((u) => Number(u))
+    .filter((u) => Number.isFinite(u) && u > 0);
+
+  if (numeric.length === 0) {
+    return tailUid;
+  }
+
+  return Math.max(0, Math.min(...numeric) - 1);
+}
+
+/**
  * Computes the next IMAP UID fetch range from the persisted cursor and mailbox UIDVALIDITY.
  * Returns null if no newer messages exist.
+ * When options.initialLastUid is provided and the folder is uninitialized or UIDVALIDITY changed,
+ * uses that safe boundary instead of starting at UID 1.
  */
-export function computeUidFetchRange(cursor, mailboxStatus) {
+export function computeUidFetchRange(cursor, mailboxStatus, options = {}) {
   const uidNext = Number(mailboxStatus?.uidNext ?? 1);
   const currentValidity =
     mailboxStatus?.uidValidity != null
@@ -65,7 +98,15 @@ export function computeUidFetchRange(cursor, mailboxStatus) {
     currentValidity != null &&
     Number(cursor.uid_validity) === currentValidity;
 
-  const lastUid = sameValidity ? Number(cursor.last_uid ?? 0) : 0;
+  const hasInitialOverride =
+    options?.initialLastUid != null && Number.isFinite(Number(options.initialLastUid));
+
+  const lastUid = sameValidity
+    ? Number(cursor.last_uid ?? 0)
+    : hasInitialOverride
+      ? Math.max(0, Number(options.initialLastUid))
+      : 0;
+
   const startUid = lastUid + 1;
 
   if (uidNext <= startUid) {
