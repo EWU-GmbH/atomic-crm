@@ -51,6 +51,7 @@ const DealList = () => {
     <WrapperField
       source="categories@ov"
       label="resources.deals.fields.categories"
+      alwaysOn
     >
       <AutocompleteArrayInput
         source="categories@ov"
