@@ -8,6 +8,13 @@ const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const MAILCHEAP_IMAP_MASTER_PASS = process.env.MAILCHEAP_IMAP_MASTER_PASS || "";
 const USE_DB_MAILBOXES = process.env.MAIL_SYNC_USE_DB_MAILBOXES === "true";
+const TRIGGER_M365_GRAPH =
+  process.env.MAIL_SYNC_TRIGGER_M365_GRAPH !== "false";
+const M365_GRAPH_SYNC_URL =
+  process.env.ATOMIC_CRM_M365_GRAPH_SYNC_URL ||
+  (SUPABASE_URL
+    ? `${SUPABASE_URL.replace(/\/+$/, "")}/functions/v1/m365_graph_sync`
+    : "");
 const DEFAULT_IMAP_HOST = process.env.MAIL_SYNC_DEFAULT_HOST || "server.ewu.email";
 const DEFAULT_IMAP_PORT = Number(process.env.MAIL_SYNC_DEFAULT_PORT || 993);
 const EXCLUDED_ADDRESSES = parseCsvSet(process.env.MAIL_SYNC_EXCLUDED_ADDRESSES);
@@ -38,6 +45,7 @@ let lastCycleFinishedAt = null;
 let lastCycleError = null;
 let lastAccountSummaries = [];
 let configuredAccountCount = 0;
+let lastM365Summary = null;
 
 function loadEnvAccounts() {
   const raw = process.env.MAIL_SYNC_ACCOUNTS_JSON;
@@ -169,6 +177,67 @@ async function forwardEmail(payload) {
   }
 }
 
+async function triggerM365GraphSync() {
+  if (!TRIGGER_M365_GRAPH || !M365_GRAPH_SYNC_URL) {
+    return null;
+  }
+
+  const startedAt = new Date().toISOString();
+  try {
+    const res = await fetch(M365_GRAPH_SYNC_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${IMAP_SYNC_SECRET}`,
+      },
+      body: JSON.stringify({
+        dry_run: DRY_RUN,
+        max_per_folder: Math.min(100, MAX_MESSAGES_PER_FOLDER),
+      }),
+    });
+
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const errorMsg =
+        data?.error || `m365_graph_sync failed with HTTP ${res.status}`;
+      console.error(`[imap-worker] m365_graph_sync error: ${errorMsg}`);
+      return {
+        started_at: startedAt,
+        finished_at: new Date().toISOString(),
+        ok: false,
+        status: res.status,
+        error: String(errorMsg).slice(0, 240),
+        mailboxes_count: 0,
+        error_mailboxes: 0,
+      };
+    }
+
+    const mailboxes = Array.isArray(data?.mailboxes) ? data.mailboxes : [];
+    const errorMailboxes = mailboxes.filter((m) => m?.had_error).length;
+    return {
+      started_at: startedAt,
+      finished_at: new Date().toISOString(),
+      ok: errorMailboxes === 0,
+      status: res.status,
+      error: null,
+      mailboxes_count: mailboxes.length,
+      error_mailboxes: errorMailboxes,
+    };
+  } catch (err) {
+    const errorMsg = String(err?.message ?? err).slice(0, 240);
+    console.error(`[imap-worker] m365_graph_sync request failed: ${errorMsg}`);
+    return {
+      started_at: startedAt,
+      finished_at: new Date().toISOString(),
+      ok: false,
+      status: 0,
+      error: errorMsg,
+      mailboxes_count: 0,
+      error_mailboxes: 0,
+    };
+  }
+}
+
 async function runSyncCycle() {
   if (cycleInProgress || stopping) {
     return;
@@ -195,28 +264,31 @@ async function runSyncCycle() {
 
     if (accounts.length === 0) {
       console.warn(
-        "[imap-worker] No active IMAP accounts configured, skipping cycle",
+        "[imap-worker] No active IMAP accounts configured, skipping IMAP part",
       );
       lastAccountSummaries = [];
-      return;
+    } else {
+      const summaries = [];
+      for (const account of accounts) {
+        if (stopping) break;
+        const summary = await syncMailboxAccount({
+          account,
+          loadCursor,
+          saveCursor,
+          forwardEmail,
+          onMailboxResult: USE_DB_MAILBOXES ? updateMailboxHealth : undefined,
+          maxMessagesPerFolder: MAX_MESSAGES_PER_FOLDER,
+          initialLookbackDays: INITIAL_LOOKBACK_DAYS,
+          dryRun: DRY_RUN,
+        });
+        summaries.push(summary);
+      }
+      lastAccountSummaries = summaries;
     }
 
-    const summaries = [];
-    for (const account of accounts) {
-      if (stopping) break;
-      const summary = await syncMailboxAccount({
-        account,
-        loadCursor,
-        saveCursor,
-        forwardEmail,
-        onMailboxResult: USE_DB_MAILBOXES ? updateMailboxHealth : undefined,
-        maxMessagesPerFolder: MAX_MESSAGES_PER_FOLDER,
-        initialLookbackDays: INITIAL_LOOKBACK_DAYS,
-        dryRun: DRY_RUN,
-      });
-      summaries.push(summary);
+    if (!stopping) {
+      lastM365Summary = await triggerM365GraphSync();
     }
-    lastAccountSummaries = summaries;
   } catch (err) {
     lastCycleError = String(err?.message ?? err).slice(0, 300);
     console.error(`[imap-worker] cycle error: ${lastCycleError}`);
@@ -244,6 +316,7 @@ function startHealthServer() {
         service: "atomic-crm-mail-sync",
         dry_run: DRY_RUN,
         use_db_mailboxes: USE_DB_MAILBOXES,
+        trigger_m365_graph: TRIGGER_M365_GRAPH,
         master_password_configured: Boolean(MAILCHEAP_IMAP_MASTER_PASS),
         poll_interval_ms: POLL_INTERVAL_MS,
         initial_lookback_days: INITIAL_LOOKBACK_DAYS,
@@ -252,6 +325,7 @@ function startHealthServer() {
         last_cycle_started_at: lastCycleStartedAt,
         last_cycle_finished_at: lastCycleFinishedAt,
         last_cycle_error: lastCycleError,
+        m365_graph: lastM365Summary,
         accounts: lastAccountSummaries.map((item) => ({
           mailbox: item.mailbox,
           folders_scanned: item.foldersScanned,
