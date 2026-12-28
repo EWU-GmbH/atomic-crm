@@ -21,6 +21,8 @@ export interface CdsLineItem {
   quantity: number;
   customer_unit_net_eur: number;
   customer_vat_rate_percent: number;
+  /** Optionaler positionsbezogener Netto-Beratersatz (z. B. bei Mischformen mit verschiedenen Einheiten). */
+  consultant_unit_net_eur?: number | null;
 }
 
 export interface OfferLineItemSource {
@@ -251,6 +253,26 @@ export function validateDealForCdsHandoff(deal: DealHandoffSource): string[] {
     );
   }
 
+  if (deal.acquisition_bonus_net_eur != null) {
+    if (deal.acquisition_bonus_net_eur < 0) {
+      errors.push("Akquisebonus (acquisition_bonus_net_eur) darf nicht negativ sein.");
+    } else if (deal.acquisition_bonus_net_eur > 0) {
+      if (deal.lead_quelle !== "eigenakquise") {
+        errors.push(
+          "Akquisebonus (acquisition_bonus_net_eur) ist nur bei lead_source 'eigenakquise' zulässig.",
+        );
+      }
+      if (
+        !deal.sourced_by_consultant_id ||
+        !UUID_REGEX.test(deal.sourced_by_consultant_id)
+      ) {
+        errors.push(
+          "Bei Akquisebonus > 0 ist ein gültiger Akquise-Berater (sourced_by_consultant_id) erforderlich.",
+        );
+      }
+    }
+  }
+
   if (!deal.service_from || !ISO_DATE_REGEX.test(deal.service_from)) {
     errors.push(
       "Pflichtfeld Leistungszeitraum Beginn (service_from, YYYY-MM-DD, § 14 UStG) fehlt.",
@@ -275,6 +297,15 @@ export function validateDealForCdsHandoff(deal: DealHandoffSource): string[] {
     );
   }
 
+  const resolvedItems = resolveCdsLineItems(deal);
+  const allItemsHaveConsultantRate =
+    resolvedItems.length > 0 &&
+    resolvedItems.every(
+      (item) =>
+        item.consultant_unit_net_eur != null &&
+        item.consultant_unit_net_eur >= 0,
+    );
+
   const feeMode = (deal.consultant_fee_mode ?? "fixed_unit_rate") as string;
   if (!VALID_FEE_MODES.has(feeMode as ConsultantFeeMode)) {
     errors.push(
@@ -291,8 +322,17 @@ export function validateDealForCdsHandoff(deal: DealHandoffSource): string[] {
       );
     }
   } else if (
-    deal.consultant_net_rate_eur == null ||
-    deal.consultant_net_rate_eur < 0
+    feeMode === "fixed_unit_rate" &&
+    resolvedItems.length > 0 &&
+    new Set(resolvedItems.map((item) => item.unit)).size > 1 &&
+    !allItemsHaveConsultantRate
+  ) {
+    errors.push(
+      "Bei fixed_unit_rate mit gemischten Einheiten in line_items muss jede Position ein eigenes consultant_unit_net_eur >= 0 enthalten.",
+    );
+  } else if (
+    !(feeMode === "fixed_unit_rate" && allItemsHaveConsultantRate) &&
+    (deal.consultant_net_rate_eur == null || deal.consultant_net_rate_eur < 0)
   ) {
     errors.push(
       "Für fixed_unit_rate/flat_fee ist ein gültiges Netto-Beraterhonorar (consultant_net_rate_eur) erforderlich.",
@@ -306,7 +346,6 @@ export function validateDealForCdsHandoff(deal: DealHandoffSource): string[] {
     );
   }
 
-  const resolvedItems = resolveCdsLineItems(deal);
   if (resolvedItems.length === 0) {
     errors.push(
       "Mindestens eine Leistungsposition (line_items) ist erforderlich (insbesondere bei Gruppe/Workshop oder Mischform).",
@@ -327,6 +366,14 @@ export function validateDealForCdsHandoff(deal: DealHandoffSource): string[] {
       }
       if (item.customer_unit_net_eur < 0) {
         errors.push(`Position ${index + 1}: Netto-Einzelpreis darf nicht negativ sein.`);
+      }
+      if (
+        item.consultant_unit_net_eur != null &&
+        item.consultant_unit_net_eur < 0
+      ) {
+        errors.push(
+          `Position ${index + 1}: Netto-Beratersatz darf nicht negativ sein.`,
+        );
       }
     });
   }

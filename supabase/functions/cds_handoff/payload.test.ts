@@ -129,6 +129,59 @@ describe("cds_handoff payload", () => {
     ]);
   });
 
+  it("rejects acquisition bonus without eigenakquise or sourced_by_consultant_id", () => {
+    const errors = validateDealForCdsHandoff({
+      ...validMischformDeal,
+      lead_quelle: "ewu",
+      sourced_by_consultant_id: null,
+      acquisition_bonus_net_eur: 150,
+    });
+    expect(errors).toContain(
+      "Akquisebonus (acquisition_bonus_net_eur) ist nur bei lead_source 'eigenakquise' zulässig.",
+    );
+    expect(errors).toContain(
+      "Bei Akquisebonus > 0 ist ein gültiger Akquise-Berater (sourced_by_consultant_id) erforderlich.",
+    );
+  });
+
+  it("requires per-line consultant_unit_net_eur for fixed_unit_rate with mixed units", () => {
+    const missingPerLine = validateDealForCdsHandoff({
+      ...validMischformDeal,
+      consultant_fee_mode: "fixed_unit_rate",
+      consultant_net_rate_eur: 80,
+    });
+    expect(missingPerLine).toContain(
+      "Bei fixed_unit_rate mit gemischten Einheiten in line_items muss jede Position ein eigenes consultant_unit_net_eur >= 0 enthalten.",
+    );
+
+    const validPerLine = validateDealForCdsHandoff({
+      ...validMischformDeal,
+      consultant_fee_mode: "fixed_unit_rate",
+      consultant_net_rate_eur: null,
+      cds_line_items: [
+        {
+          item_type: "gruppe_workshop",
+          description: "2 Tage Präsenz-Workshop",
+          unit: "day",
+          quantity: 2,
+          customer_unit_net_eur: 1800,
+          customer_vat_rate_percent: 19,
+          consultant_unit_net_eur: 900,
+        },
+        {
+          item_type: "einzelcoaching",
+          description: "Transfer-Einzelcoachings",
+          unit: "ue",
+          quantity: 12,
+          customer_unit_net_eur: 100,
+          customer_vat_rate_percent: 19,
+          consultant_unit_net_eur: 65,
+        },
+      ],
+    });
+    expect(validPerLine).toEqual([]);
+  });
+
   it("rejects deals missing service period, fee values, line_items or valid billing_entity", () => {
     const errors = validateDealForCdsHandoff({
       ...validMischformDeal,
