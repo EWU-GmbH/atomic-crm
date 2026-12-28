@@ -6,6 +6,7 @@ import {
   InfiniteListBase,
   useGetIdentity,
   useListContext,
+  useStore,
   useTranslate,
   type Exporter,
 } from "ra-core";
@@ -32,8 +33,10 @@ import {
   ContactListFilterSummary,
   ContactListFilter,
 } from "./ContactListFilter";
+import { ContactTableList } from "./ContactTableList";
 import { TopToolbar } from "../layout/TopToolbar";
 import { InfinitePagination } from "../misc/InfinitePagination";
+import { ListViewToggle, type ListViewMode } from "../misc/ListViewToggle";
 import MobileHeader from "../layout/MobileHeader";
 import { MobileContent } from "../layout/MobileContent";
 
@@ -57,6 +60,7 @@ export const ContactList = () => {
 
 const ContactListLayoutDesktop = () => {
   const { data, isPending, filterValues } = useListContext();
+  const [viewMode] = useStore<ListViewMode>("contacts.viewMode", "grid");
 
   const hasFilters = filterValues && Object.keys(filterValues).length > 0;
 
@@ -67,10 +71,14 @@ const ContactListLayoutDesktop = () => {
   return (
     <div className="flex flex-row gap-8">
       <ContactListFilter />
-      <div className="w-full flex flex-col gap-4">
-        <Card className="py-0">
-          <ContactListContent />
-        </Card>
+      <div className="w-full flex flex-col gap-4 min-w-0">
+        {viewMode === "list" ? (
+          <ContactTableList />
+        ) : (
+          <Card className="py-0">
+            <ContactListContent />
+          </Card>
+        )}
       </div>
       <BulkActionsToolbar>
         <ContactBulkActionButtons />
@@ -90,17 +98,29 @@ const ContactBulkActionButtons = () => (
   </>
 );
 
-const ContactListActions = () => (
-  <TopToolbar>
-    <SortButton fields={["first_name", "last_name", "last_seen"]} />
-    <LinkedInImportDialog />
-    <DataImportButton resource="contacts" />
-    <CanAccess resource="contacts" action="export">
-      <ExportButton exporter={exporter} />
-    </CanAccess>
-    <CreateButton />
-  </TopToolbar>
-);
+const ContactListActions = () => {
+  const [viewMode, setViewMode] = useStore<ListViewMode>(
+    "contacts.viewMode",
+    "grid",
+  );
+  return (
+    <TopToolbar>
+      <ListViewToggle
+        mode={viewMode}
+        onChange={setViewMode}
+        gridLabel="Kartenansicht"
+        listLabel="Listenansicht"
+      />
+      <SortButton fields={["first_name", "last_name", "last_seen"]} />
+      <LinkedInImportDialog />
+      <DataImportButton resource="contacts" />
+      <CanAccess resource="contacts" action="export">
+        <ExportButton exporter={exporter} />
+      </CanAccess>
+      <CreateButton />
+    </TopToolbar>
+  );
+};
 
 export const ContactListMobile = () => {
   const { identity } = useGetIdentity();
