@@ -19,6 +19,7 @@ import type {
   OfferTemplateType,
   Rechnungstraeger,
   SupplierCategory,
+  ConsultantStatus,
   SupplierStatus,
 } from "./ewu/ewuOptions";
 
@@ -181,6 +182,21 @@ export type DealNote = {
   // This is defined for compatibility with `ContactNote`
   status?: undefined;
 } & Pick<RaRecord, "id">;
+
+export type CdsConsultant = {
+  id: string;
+  created_at?: string;
+  updated_at?: string;
+  full_name: string;
+  short_code?: string | null;
+  email?: string | null;
+  cds_profile_id?: string | null;
+  does_avgs: boolean;
+  does_selbstzahler: boolean;
+  does_b2b: boolean;
+  status: ConsultantStatus;
+  notes?: string | null;
+};
 
 export type Supplier = {
   created_at?: string;

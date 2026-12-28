@@ -28,6 +28,7 @@ import {
   CUSTOMER_VAT_TREATMENT_CHOICES,
   DURCHFUEHRUNGSFORM_CHOICES,
   findChoiceLabel,
+  formatConsultantLabel,
   GESCHAEFTSTYP_CHOICES,
   LEAD_QUELLE_CHOICES,
   RECHNUNGSTRAEGER_CHOICES,
@@ -230,13 +231,19 @@ const DealShowContent = () => {
               </div>
               <div>
                 <span className="text-muted-foreground block">
-                  Dozent (CDS)
+                  Dozent / Berater
                 </span>
-                <span className="font-medium font-mono">
-                  {record.consultant_id
-                    ? `${record.consultant_id.slice(0, 8)}...`
-                    : "Nicht zugewiesen"}
-                </span>
+                {record.consultant_id ? (
+                  <ReferenceField
+                    source="consultant_id"
+                    reference="cds_consultants"
+                    link={false}
+                  >
+                    <ConsultantLabelText />
+                  </ReferenceField>
+                ) : (
+                  <span className="font-medium">Nicht zugewiesen</span>
+                )}
               </div>
               <div>
                 <span className="text-muted-foreground block">
@@ -452,5 +459,13 @@ const UnarchiveButton = ({ record }: { record: Deal }) => {
       <ArchiveRestore className="w-4 h-4" />
       {translate("resources.deals.unarchived.action")}
     </Button>
+  );
+};
+
+const ConsultantLabelText = () => {
+  const consultant = useRecordContext<any>();
+  if (!consultant) return <span className="font-medium">Nicht zugewiesen</span>;
+  return (
+    <span className="font-medium">{formatConsultantLabel(consultant)}</span>
   );
 };

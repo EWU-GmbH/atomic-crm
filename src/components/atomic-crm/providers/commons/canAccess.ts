@@ -37,6 +37,12 @@ export const canAccess = <
     return false;
   }
 
+  // Consultants can be listed/read by active freelancers for deal dropdowns,
+  // but creating/editing/deleting consultants is admin-only.
+  if (params.resource === "cds_consultants") {
+    return params.action === "list" || params.action === "show";
+  }
+
   // Freelancer export protection: disable bulk CSV/JSON exports for non-admins
   if (params.action === "export") {
     return false;

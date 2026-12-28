@@ -6,6 +6,7 @@ import type {
   DealNote,
   Offer,
   Sale,
+  CdsConsultant,
   Supplier,
   Tag,
   Task,
@@ -18,6 +19,7 @@ export interface Db {
   contact_notes: ContactNote[];
   deals: Deal[];
   deal_notes: DealNote[];
+  cds_consultants: CdsConsultant[];
   suppliers: Supplier[];
   offers: Offer[];
   sales: Sale[];
