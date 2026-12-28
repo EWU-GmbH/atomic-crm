@@ -25,9 +25,9 @@ describe("linkedin_lead_handoff logic", () => {
       ),
     ).toBe("https://www.linkedin.com/in/max-mustermann");
 
-    expect(
-      getLinkedInMatchKey("http://linkedin.com/in/Max-Mustermann/"),
-    ).toBe("linkedin.com/in/max-mustermann");
+    expect(getLinkedInMatchKey("http://linkedin.com/in/Max-Mustermann/")).toBe(
+      "linkedin.com/in/max-mustermann",
+    );
 
     expect(
       getLinkedInMatchKey("https://de.linkedin.com/in/max-mustermann?foo=bar"),
@@ -316,7 +316,9 @@ describe("linkedin_lead_handoff logic", () => {
     expect(note).toContain("Datum: 2026-12-28");
     expect(note).toContain("Kanal/Art: Direktnachricht");
     expect(note).toContain("Lead-Quelle: ewu");
-    expect(note).toContain("Profil: https://www.linkedin.com/in/max-mustermann");
+    expect(note).toContain(
+      "Profil: https://www.linkedin.com/in/max-mustermann",
+    );
     expect(note).toContain("Können wir nächste Woche sprechen?");
   });
 

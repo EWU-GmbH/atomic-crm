@@ -205,9 +205,7 @@ export function validateLinkedInLeadPayload(
   const email = normalizeEmail(input.email);
 
   if (!linkedinUrl && !email && dealId === null) {
-    errors.push(
-      "At least one of linkedin_url, email, or deal_id is required",
-    );
+    errors.push("At least one of linkedin_url, email, or deal_id is required");
   }
 
   if (linkedinUrl && !linkedinUrl.includes("linkedin.com/")) {
@@ -219,7 +217,8 @@ export function validateLinkedInLeadPayload(
   }
 
   // Default lead_quelle is explicitly 'ewu' per JW decision (2026-12-28)
-  const rawLeadQuelle = trimmedOrNull(input.lead_quelle)?.toLowerCase() ?? "ewu";
+  const rawLeadQuelle =
+    trimmedOrNull(input.lead_quelle)?.toLowerCase() ?? "ewu";
   if (!ALLOWED_LEAD_QUELLEN.has(rawLeadQuelle as LeadQuelle)) {
     errors.push("lead_quelle must be 'ewu' or 'eigenakquise'");
   }
@@ -232,7 +231,8 @@ export function validateLinkedInLeadPayload(
   const activityType = trimmedOrNull(activityObj.type);
 
   const explicitDealStage = trimmedOrNull(input.deal_stage)?.toLowerCase();
-  const dealStageProvided = explicitDealStage !== undefined && explicitDealStage !== null;
+  const dealStageProvided =
+    explicitDealStage !== undefined && explicitDealStage !== null;
   const rawDealStage = explicitDealStage ?? "opportunity";
 
   if (dealStageProvided && !ALLOWED_DEAL_STAGES.has(rawDealStage)) {
@@ -495,10 +495,7 @@ export function selectExistingDeal<T extends DealCandidate>(
 /**
  * Merges a tag ID into a contacts.tags bigint[] array without duplicates.
  */
-export function mergeTagIds(
-  existingTags: unknown,
-  tagId: number,
-): number[] {
+export function mergeTagIds(existingTags: unknown, tagId: number): number[] {
   const result = new Set<number>();
   if (Array.isArray(existingTags)) {
     for (const item of existingTags) {

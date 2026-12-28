@@ -73,9 +73,7 @@ async function ensureLinkedInTag(): Promise<number> {
   return Number(createdTag.id);
 }
 
-async function findExistingContact(
-  lead: NormalizedLinkedInLead,
-): Promise<{
+async function findExistingContact(lead: NormalizedLinkedInLead): Promise<{
   contact: ExistingContactRow;
   matchedBy: "linkedin_url" | "email";
 } | null> {
@@ -104,10 +102,14 @@ async function findExistingContact(
     }
 
     const match = (candidates ?? []).find(
-      (row) => getLinkedInMatchKey(row.linkedin_url) === lead.linkedin_match_key,
+      (row) =>
+        getLinkedInMatchKey(row.linkedin_url) === lead.linkedin_match_key,
     );
     if (match) {
-      return { contact: match as ExistingContactRow, matchedBy: "linkedin_url" };
+      return {
+        contact: match as ExistingContactRow,
+        matchedBy: "linkedin_url",
+      };
     }
   }
 
@@ -286,7 +288,10 @@ Deno.serve(async (req: Request) => {
 
       if (!existingMatch && !lead.first_name && !lead.last_name) {
         return jsonResponse(
-          { error: "first_name or last_name is required to create a new contact" },
+          {
+            error:
+              "first_name or last_name is required to create a new contact",
+          },
           400,
         );
       }
@@ -305,7 +310,9 @@ Deno.serve(async (req: Request) => {
       if (!companyId && lead.company_name) {
         companyId = await ensureCompanyId(
           lead.company_name,
-          existingMatch?.contact.sales_id ?? lead.sales_id ?? lead.actor_sales_id,
+          existingMatch?.contact.sales_id ??
+            lead.sales_id ??
+            lead.actor_sales_id,
         );
       }
 
@@ -507,13 +514,14 @@ Deno.serve(async (req: Request) => {
       dealNoteEventId = eventId;
 
       const escapedEventId = escapeLikePattern(eventId);
-      const { data: existingNotes, error: noteLookupError } = await supabaseAdmin
-        .from("deal_notes")
-        .select("id, text")
-        .eq("deal_id", dealId)
-        .ilike("text", `%Event-ID: ${escapedEventId}%`)
-        .order("id", { ascending: true })
-        .limit(25);
+      const { data: existingNotes, error: noteLookupError } =
+        await supabaseAdmin
+          .from("deal_notes")
+          .select("id, text")
+          .eq("deal_id", dealId)
+          .ilike("text", `%Event-ID: ${escapedEventId}%`)
+          .order("id", { ascending: true })
+          .limit(25);
 
       if (noteLookupError) {
         throw new Error(
@@ -584,7 +592,8 @@ Deno.serve(async (req: Request) => {
       contactAction === "created" ? 201 : 200,
     );
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Internal Server Error";
+    const message =
+      err instanceof Error ? err.message : "Internal Server Error";
     console.error("[linkedin_lead_handoff] error:", message);
     return jsonResponse({ error: "Internal Server Error" }, 500);
   }
