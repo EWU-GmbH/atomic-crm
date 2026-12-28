@@ -2,13 +2,12 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
 import {
   buildBackfillTargets,
+  normalizeEmail,
   type CompanyCandidate,
   type ContactCandidate,
 } from "../imap_sync/matcher.ts";
 import {
   buildGraphMessagesUrl,
-  buildGraphSearchUrl,
-  chunkSearchTerms,
   computeSafeGraphSince,
   CONTACT_BACKFILL_VERSION,
   matchesGraphMessageTargets,
@@ -22,6 +21,20 @@ const M365_TENANT_ID = Deno.env.get("M365_TENANT_ID");
 const M365_CLIENT_ID = Deno.env.get("M365_CLIENT_ID");
 const M365_CLIENT_SECRET = Deno.env.get("M365_CLIENT_SECRET");
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
+
+const HEADER_SCAN_SELECT = [
+  "id",
+  "internetMessageId",
+  "subject",
+  "bodyPreview",
+  "from",
+  "toRecipients",
+  "ccRecipients",
+  "receivedDateTime",
+  "sentDateTime",
+  "hasAttachments",
+  "conversationId",
+].join(",");
 
 const jsonResponse = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -61,7 +74,22 @@ async function fetchGraphAccessToken(): Promise<string> {
   return data.access_token;
 }
 
-async function forwardToImapSync(payload: unknown): Promise<void> {
+function sanitizeNullBytes(value: string | null | undefined): string {
+  return String(value ?? "")
+    .split("\0")
+    .join("");
+}
+
+async function forwardToImapSync(
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const cleanPayload = {
+    ...payload,
+    subject: sanitizeNullBytes(payload.subject as string),
+    text_body: sanitizeNullBytes(payload.text_body as string),
+    body_preview: sanitizeNullBytes(payload.body_preview as string),
+  };
+
   const targetUrl = `${SUPABASE_URL}/functions/v1/imap_sync`;
   const res = await fetch(targetUrl, {
     method: "POST",
@@ -69,7 +97,7 @@ async function forwardToImapSync(payload: unknown): Promise<void> {
       "Content-Type": "application/json",
       Authorization: `Bearer ${SHARED_SECRET}`,
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(cleanPayload),
   });
 
   if (!res.ok && res.status !== 202) {
@@ -80,59 +108,80 @@ async function forwardToImapSync(payload: unknown): Promise<void> {
   }
 }
 
-async function searchGraphFolderBatch(params: {
+async function scanGraphFolderHeadersForTargets(params: {
   accessToken: string;
   mailbox: string;
   folder: "inbox" | "sentitems";
-  terms: string[];
-  top: number;
+  targets: { domains: string[]; exactEmails: string[] };
+  maxPages?: number;
+  maxMatches?: number;
 }): Promise<GraphMessage[]> {
-  const headers = {
-    Authorization: `Bearer ${params.accessToken}`,
-    ConsistencyLevel: "eventual",
-  };
+  const safeMailbox = encodeURIComponent(normalizeEmail(params.mailbox));
+  const maxPages = params.maxPages ?? 12;
+  const maxMatches = params.maxMatches ?? 80;
+  let nextUrl: string | null =
+    `https://graph.microsoft.com/v1.0/users/${safeMailbox}/mailFolders/${params.folder}/messages?$select=${HEADER_SCAN_SELECT}&$top=250`;
 
-  const url = buildGraphSearchUrl({
-    mailbox: params.mailbox,
-    folder: params.folder,
-    terms: params.terms,
-    top: params.top,
-  });
-  const res = await fetch(url, { headers });
-  if (res.ok) {
+  const matchedHeaders: GraphMessage[] = [];
+  let page = 0;
+
+  while (nextUrl && page < maxPages && matchedHeaders.length < maxMatches) {
+    page += 1;
+    const res = await fetch(nextUrl, {
+      headers: { Authorization: `Bearer ${params.accessToken}` },
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(
+        `Graph header scan ${params.folder} (${res.status}): ${errText.slice(0, 200)}`,
+      );
+    }
+
     const data = await res.json();
-    return Array.isArray(data?.value) ? data.value : [];
-  }
-
-  // Fallback to individual single-term queries if batched KQL is rejected (400)
-  if (res.status === 400 && params.terms.length > 1) {
-    const combined: GraphMessage[] = [];
-    for (const term of params.terms) {
-      const singleUrl = buildGraphSearchUrl({
-        mailbox: params.mailbox,
-        folder: params.folder,
-        terms: [term],
-        top: params.top,
-      });
-      const singleRes = await fetch(singleUrl, { headers });
-      if (singleRes.ok) {
-        const singleData = await singleRes.json();
-        if (Array.isArray(singleData?.value)) {
-          combined.push(...singleData.value);
-        }
+    const items: GraphMessage[] = Array.isArray(data?.value) ? data.value : [];
+    for (const item of items) {
+      if (matchesGraphMessageTargets(item, params.targets)) {
+        matchedHeaders.push(item);
+        if (matchedHeaders.length >= maxMatches) break;
       }
     }
-    return combined;
+
+    nextUrl =
+      typeof data?.["@odata.nextLink"] === "string"
+        ? data["@odata.nextLink"]
+        : null;
   }
 
-  const errText = await res.text().catch(() => "");
-  throw new Error(
-    `Graph search ${params.folder} (${res.status}): ${errText.slice(0, 200)}`,
-  );
+  return matchedHeaders;
+}
+
+async function hydrateGraphMessageBody(params: {
+  accessToken: string;
+  mailbox: string;
+  msg: GraphMessage;
+}): Promise<GraphMessage> {
+  const safeMailbox = encodeURIComponent(normalizeEmail(params.mailbox));
+  const safeId = encodeURIComponent(params.msg.id);
+  const url = `https://graph.microsoft.com/v1.0/users/${safeMailbox}/messages/${safeId}?$select=id,body`;
+
+  try {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${params.accessToken}` },
+    });
+    if (!res.ok) return params.msg;
+    const detail = await res.json();
+    return {
+      ...params.msg,
+      body: detail?.body ?? params.msg.body ?? null,
+    };
+  } catch {
+    return params.msg;
+  }
 }
 
 Deno.serve(async (req: Request) => {
   const requestStartedMs = Date.now();
+
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method Not Allowed" }, 405);
   }
@@ -174,7 +223,6 @@ Deno.serve(async (req: Request) => {
     max_per_folder?: number;
     backfill_contacts?: boolean;
     force_backfill?: boolean;
-    max_backfill_mailboxes?: number;
   } = {};
   try {
     body = await req.json();
@@ -188,7 +236,6 @@ Deno.serve(async (req: Request) => {
   );
   const enableBackfill = body.backfill_contacts !== false;
   const forceBackfill = Boolean(body.force_backfill);
-  const maxBackfillMailboxes = 1;
 
   let query = supabaseAdmin
     .from("mailboxes")
@@ -240,20 +287,30 @@ Deno.serve(async (req: Request) => {
     exactEmails: string[];
     searchTerms: string[];
   } | null = null;
-  let searchBatches: string[][] = [];
+  let alreadyMatchedIds = new Set<string>();
 
   if (needsAnyBackfill) {
-    const [{ data: contactsData }, { data: companiesData }] = await Promise.all(
-      [
-        supabaseAdmin.from("contacts").select("id, sales_id, email_jsonb"),
-        supabaseAdmin.from("companies").select("id, sales_id, website"),
-      ],
-    );
+    const [
+      { data: contactsData },
+      { data: companiesData },
+      { data: existingLogs },
+    ] = await Promise.all([
+      supabaseAdmin.from("contacts").select("id, sales_id, email_jsonb"),
+      supabaseAdmin.from("companies").select("id, sales_id, website"),
+      supabaseAdmin
+        .from("email_sync_logs")
+        .select("message_id")
+        .in("status", ["matched", "blocked"]),
+    ]);
     backfillTargets = buildBackfillTargets({
       contacts: (contactsData ?? []) as ContactCandidate[],
       companies: (companiesData ?? []) as CompanyCandidate[],
     });
-    searchBatches = chunkSearchTerms(backfillTargets.searchTerms, 5);
+    alreadyMatchedIds = new Set(
+      (existingLogs ?? [])
+        .map((r) => String(r.message_id ?? "").trim())
+        .filter(Boolean),
+    );
   }
 
   let backfilledInRun = 0;
@@ -264,6 +321,7 @@ Deno.serve(async (req: Request) => {
     const folderCounts: Record<string, number> = {};
     let backfillForwarded = 0;
     let backfillRan = false;
+    let backfillError: string | null = null;
     let hadError = false;
     let errorMessage: string | null = null;
     let errorKind: string | null = null;
@@ -312,7 +370,16 @@ Deno.serve(async (req: Request) => {
       for (const msg of messages) {
         const payload = normalizeGraphMessage(msg, mb.email_address, folder);
         if (!dryRun) {
-          await forwardToImapSync(payload);
+          try {
+            await forwardToImapSync(
+              payload as unknown as Record<string, unknown>,
+            );
+          } catch (fwdErr) {
+            console.error(
+              `[m365_graph_sync] forward error mailbox=${mb.email_address}:`,
+              fwdErr instanceof Error ? fwdErr.message : fwdErr,
+            );
+          }
         }
         if (Date.parse(payload.received_at) > Date.parse(latestIso)) {
           latestIso = payload.received_at;
@@ -326,7 +393,7 @@ Deno.serve(async (req: Request) => {
       !hadError &&
       enableBackfill &&
       backfillTargets &&
-      backfilledInRun < maxBackfillMailboxes &&
+      backfilledInRun < 2 &&
       Date.now() - requestStartedMs < 25_000 &&
       (forceBackfill ||
         cursor.contact_backfill_version !== CONTACT_BACKFILL_VERSION);
@@ -336,39 +403,62 @@ Deno.serve(async (req: Request) => {
       backfilledInRun += 1;
       try {
         for (const folder of ["inbox", "sentitems"] as const) {
-          const seenIds = new Set<string>();
-          for (const batch of searchBatches) {
-            const found = await searchGraphFolderBatch({
+          const matchedHeaders = await scanGraphFolderHeadersForTargets({
+            accessToken,
+            mailbox: mb.email_address,
+            folder,
+            targets: backfillTargets,
+            maxPages: 12,
+            maxMatches: 80,
+          });
+
+          // Oldest first so conversation notes appear in chronological order
+          matchedHeaders.reverse();
+
+          for (const headerMsg of matchedHeaders) {
+            const msgIdCandidate =
+              headerMsg.internetMessageId?.trim() ||
+              `<graph-${headerMsg.id}@${normalizeEmail(mb.email_address)}>`;
+            if (alreadyMatchedIds.has(msgIdCandidate)) {
+              continue;
+            }
+
+            const fullMsg = await hydrateGraphMessageBody({
               accessToken,
               mailbox: mb.email_address,
-              folder,
-              terms: batch,
-              top: 50,
+              msg: headerMsg,
             });
-            for (const msg of found) {
-              if (!msg?.id || seenIds.has(msg.id)) continue;
-              seenIds.add(msg.id);
-              if (!matchesGraphMessageTargets(msg, backfillTargets)) {
-                continue;
+            const payload = normalizeGraphMessage(
+              fullMsg,
+              mb.email_address,
+              folder,
+            );
+
+            if (!dryRun) {
+              try {
+                await forwardToImapSync(
+                  payload as unknown as Record<string, unknown>,
+                );
+                alreadyMatchedIds.add(payload.message_id);
+                backfillForwarded += 1;
+              } catch (fwdErr) {
+                console.error(
+                  `[m365_graph_sync] backfill forward error mailbox=${mb.email_address}:`,
+                  fwdErr instanceof Error ? fwdErr.message : fwdErr,
+                );
               }
-              const payload = normalizeGraphMessage(
-                msg,
-                mb.email_address,
-                folder,
-              );
-              if (!dryRun) {
-                await forwardToImapSync(payload);
-              }
-              backfillForwarded += 1;
             }
           }
         }
         cursor.contact_backfill_version = CONTACT_BACKFILL_VERSION;
         cursor.contact_backfill_at = new Date().toISOString();
       } catch (bfErr) {
+        backfillError = String(
+          bfErr instanceof Error ? bfErr.message : bfErr,
+        ).slice(0, 240);
         console.error(
           `[m365_graph_sync] backfill error mailbox=${mb.email_address}:`,
-          bfErr instanceof Error ? bfErr.message : bfErr,
+          backfillError,
         );
       }
     }
@@ -405,6 +495,7 @@ Deno.serve(async (req: Request) => {
       folders: folderCounts,
       backfill_ran: backfillRan,
       backfill_forwarded: backfillForwarded,
+      backfill_error: backfillError,
       backfill_completed:
         cursor.contact_backfill_version === CONTACT_BACKFILL_VERSION,
       had_error: hadError,

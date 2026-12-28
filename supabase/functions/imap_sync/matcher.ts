@@ -615,11 +615,14 @@ export function buildBackfillTargets(params: {
   };
 }
 
+export function stripNullBytes(value?: string | null): string {
+  return String(value ?? "")
+    .split("\0")
+    .join("");
+}
+
 export function buildBodyPreview(text: string, maxLength = 240): string {
-  return String(text ?? "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, maxLength);
+  return stripNullBytes(text).replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
 export function formatImapNoteText(
@@ -630,8 +633,8 @@ export function formatImapNoteText(
 ): string {
   const directionLabel =
     payload.direction === "inbound" ? "E-Mail-Eingang" : "E-Mail-Ausgang";
-  const subject = payload.subject?.trim() || "(ohne Betreff)";
-  const body = (payload.text_body ?? "").trim().slice(0, 8000);
+  const subject = stripNullBytes(payload.subject).trim() || "(ohne Betreff)";
+  const body = stripNullBytes(payload.text_body).trim().slice(0, 8000);
   const recipients = payload.to_emails.join(", ");
   return [
     `**${directionLabel}: ${subject}**`,

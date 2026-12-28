@@ -8,6 +8,7 @@ import {
   matchContactOrCompany,
   normalizeEmail,
   parseSharedMailboxes,
+  stripNullBytes,
   type CompanyCandidate,
   type ContactCandidate,
   type ImapEmailPayload,
@@ -44,7 +45,7 @@ async function persistEmailMessage(params: {
 }) {
   const providerMessageId =
     params.payload.provider_message_id?.trim() || params.payload.message_id;
-  const textBody = (params.payload.text_body ?? "").slice(0, 12_000);
+  const textBody = stripNullBytes(params.payload.text_body).slice(0, 12_000);
   const bodyPreview =
     params.payload.body_preview?.trim() || buildBodyPreview(textBody);
 
@@ -60,7 +61,7 @@ async function persistEmailMessage(params: {
       from_email: params.payload.from_email,
       to_emails: params.payload.to_emails ?? [],
       cc_emails: params.payload.cc_emails ?? [],
-      subject: params.payload.subject ?? "",
+      subject: stripNullBytes(params.payload.subject),
       body_text: textBody,
       body_preview: bodyPreview,
       received_at: params.receivedAt,
