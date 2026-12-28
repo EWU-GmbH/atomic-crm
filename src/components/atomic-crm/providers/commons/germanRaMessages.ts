@@ -108,6 +108,7 @@ export const germanRaMessages = {
       clear_filters: "Filter zurücksetzen",
       no_filtered_results: "Keine %{name} für diese Filter gefunden.",
       no_results: "Keine %{name} gefunden",
+      no_results_found: "Keine Einträge gefunden.",
       no_more_results: "Seite %{page} liegt außerhalb des Bereichs.",
       page_out_of_boundaries: "Seite %{page} außerhalb der Grenzen",
       page_out_from_end: "Ende der Liste erreicht",

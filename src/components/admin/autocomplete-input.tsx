@@ -265,7 +265,7 @@ export const AutocompleteInput = (
             {/* We handle the filtering ourselves */}
             <Command shouldFilter={!isFromReference}>
               <CommandInput
-                placeholder="Search..."
+                placeholder={translate("ra.action.search", { _: "Search..." })}
                 value={filterValue}
                 onKeyDown={(event) => {
                   // Let Home and End move the caret instead of the selection
@@ -286,7 +286,7 @@ export const AutocompleteInput = (
                 }}
               />
               <CommandList ref={listRef}>
-                <CommandEmpty>No matching item found.</CommandEmpty>
+                <CommandEmpty>{translate("ra.navigation.no_results_found", { _: "Keine Einträge gefunden." })}</CommandEmpty>
                 <CommandGroup>
                   {finalChoices.map((choice) => {
                     const isCreateItem =
