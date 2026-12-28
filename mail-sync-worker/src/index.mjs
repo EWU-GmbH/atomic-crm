@@ -1,5 +1,10 @@
 import http from "node:http";
-import { parseCsvSet, resolveImapAccounts } from "./accountResolver.mjs";
+import {
+  buildBackfillSearchBatches,
+  CONTACT_BACKFILL_VERSION,
+  parseCsvSet,
+  resolveImapAccounts,
+} from "./accountResolver.mjs";
 import { syncMailboxAccount } from "./imapClient.mjs";
 
 const IMAP_SYNC_URL = process.env.ATOMIC_CRM_IMAP_SYNC_URL;
@@ -8,16 +13,24 @@ const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const MAILCHEAP_IMAP_MASTER_PASS = process.env.MAILCHEAP_IMAP_MASTER_PASS || "";
 const USE_DB_MAILBOXES = process.env.MAIL_SYNC_USE_DB_MAILBOXES === "true";
-const TRIGGER_M365_GRAPH =
-  process.env.MAIL_SYNC_TRIGGER_M365_GRAPH !== "false";
+const TRIGGER_M365_GRAPH = process.env.MAIL_SYNC_TRIGGER_M365_GRAPH !== "false";
+const ENABLE_CONTACT_BACKFILL =
+  process.env.MAIL_SYNC_CONTACT_BACKFILL !== "false";
+const MAX_BACKFILL_ACCOUNTS_PER_CYCLE = Math.min(
+  100,
+  Math.max(1, Number(process.env.MAIL_SYNC_MAX_BACKFILL_ACCOUNTS || 60)),
+);
 const M365_GRAPH_SYNC_URL =
   process.env.ATOMIC_CRM_M365_GRAPH_SYNC_URL ||
   (SUPABASE_URL
     ? `${SUPABASE_URL.replace(/\/+$/, "")}/functions/v1/m365_graph_sync`
     : "");
-const DEFAULT_IMAP_HOST = process.env.MAIL_SYNC_DEFAULT_HOST || "server.ewu.email";
+const DEFAULT_IMAP_HOST =
+  process.env.MAIL_SYNC_DEFAULT_HOST || "server.ewu.email";
 const DEFAULT_IMAP_PORT = Number(process.env.MAIL_SYNC_DEFAULT_PORT || 993);
-const EXCLUDED_ADDRESSES = parseCsvSet(process.env.MAIL_SYNC_EXCLUDED_ADDRESSES);
+const EXCLUDED_ADDRESSES = parseCsvSet(
+  process.env.MAIL_SYNC_EXCLUDED_ADDRESSES,
+);
 const EXCLUDED_DOMAINS = parseCsvSet(
   process.env.MAIL_SYNC_EXCLUDED_DOMAINS || "businesswisser.de",
 );
@@ -59,6 +72,22 @@ function loadEnvAccounts() {
 
 async function loadDbMailboxes() {
   if (!USE_DB_MAILBOXES) return [];
+
+  const rpcUrl = `${SUPABASE_URL}/rest/v1/rpc/get_active_imap_mailboxes_with_credentials`;
+  const rpcRes = await fetch(rpcUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    },
+    body: "{}",
+  });
+
+  if (rpcRes.ok) {
+    return await rpcRes.json();
+  }
+
   const url = new URL(`${SUPABASE_URL}/rest/v1/mailboxes`);
   url.searchParams.set("provider", "eq.imap");
   url.searchParams.set("status", "eq.active");
@@ -79,16 +108,53 @@ async function loadDbMailboxes() {
   return await res.json();
 }
 
+async function loadBackfillSearchBatches() {
+  const headers = {
+    apikey: SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+  };
+  const [contactsRes, companiesRes] = await Promise.all([
+    fetch(`${SUPABASE_URL}/rest/v1/contacts?select=id,sales_id,email_jsonb`, {
+      headers,
+    }),
+    fetch(`${SUPABASE_URL}/rest/v1/companies?select=id,sales_id,website`, {
+      headers,
+    }),
+  ]);
+
+  if (!contactsRes.ok || !companiesRes.ok) {
+    throw new Error(
+      `Failed to load contacts/companies for backfill (${contactsRes.status}/${companiesRes.status})`,
+    );
+  }
+
+  const [contacts, companies] = await Promise.all([
+    contactsRes.json(),
+    companiesRes.json(),
+  ]);
+
+  return buildBackfillSearchBatches({ contacts, companies, batchSize: 5 });
+}
+
 async function updateMailboxHealth(account, summary) {
   if (!account.mailboxId) return;
   const nowIso = new Date().toISOString();
+  const nextCursor = summary.backfillCompleted
+    ? {
+        ...(account.syncCursor ?? {}),
+        contact_backfill_version: CONTACT_BACKFILL_VERSION,
+        contact_backfill_at: nowIso,
+      }
+    : undefined;
+
   const patch = summary.hadError
     ? {
         last_sync_at: nowIso,
         last_error_at: nowIso,
         last_error_kind: summary.errorClass || "unknown",
         sync_error: summary.errorMessage || "IMAP sync error",
-        consecutive_sync_failures: Number(account.consecutiveSyncFailures ?? 0) + 1,
+        consecutive_sync_failures:
+          Number(account.consecutiveSyncFailures ?? 0) + 1,
       }
     : {
         last_sync_at: nowIso,
@@ -96,6 +162,7 @@ async function updateMailboxHealth(account, summary) {
         last_error_kind: null,
         sync_error: null,
         consecutive_sync_failures: 0,
+        ...(nextCursor ? { sync_cursor: nextCursor } : {}),
       };
 
   const url = new URL(`${SUPABASE_URL}/rest/v1/mailboxes`);
@@ -184,44 +251,67 @@ async function triggerM365GraphSync() {
 
   const startedAt = new Date().toISOString();
   try {
-    const res = await fetch(M365_GRAPH_SYNC_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${IMAP_SYNC_SECRET}`,
-      },
-      body: JSON.stringify({
-        dry_run: DRY_RUN,
-        max_per_folder: Math.min(100, MAX_MESSAGES_PER_FOLDER),
-      }),
-    });
+    let lastStatus = 200;
+    let mailboxes = [];
+    let totalBackfillForwarded = 0;
 
-    const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      const errorMsg =
-        data?.error || `m365_graph_sync failed with HTTP ${res.status}`;
-      console.error(`[imap-worker] m365_graph_sync error: ${errorMsg}`);
-      return {
-        started_at: startedAt,
-        finished_at: new Date().toISOString(),
-        ok: false,
-        status: res.status,
-        error: String(errorMsg).slice(0, 240),
-        mailboxes_count: 0,
-        error_mailboxes: 0,
-      };
+    // Run up to 4 passes if M365 mailboxes still need one-time contact backfill (3 per pass = up to 12 mailboxes)
+    for (let pass = 0; pass < 4; pass += 1) {
+      if (stopping) break;
+      const res = await fetch(M365_GRAPH_SYNC_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${IMAP_SYNC_SECRET}`,
+        },
+        body: JSON.stringify({
+          dry_run: DRY_RUN,
+          backfill_contacts: ENABLE_CONTACT_BACKFILL,
+          max_backfill_mailboxes: 3,
+          max_per_folder: Math.min(100, MAX_MESSAGES_PER_FOLDER),
+        }),
+      });
+
+      lastStatus = res.status;
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const errorMsg =
+          data?.error || `m365_graph_sync failed with HTTP ${res.status}`;
+        console.error(`[imap-worker] m365_graph_sync error: ${errorMsg}`);
+        return {
+          started_at: startedAt,
+          finished_at: new Date().toISOString(),
+          ok: false,
+          status: res.status,
+          error: String(errorMsg).slice(0, 240),
+          mailboxes_count: 0,
+          error_mailboxes: 0,
+        };
+      }
+
+      mailboxes = Array.isArray(data?.mailboxes) ? data.mailboxes : [];
+      for (const m of mailboxes) {
+        totalBackfillForwarded += Number(m?.backfill_forwarded ?? 0);
+      }
+
+      const pendingBackfill =
+        ENABLE_CONTACT_BACKFILL &&
+        mailboxes.some((m) => !m?.had_error && !m?.backfill_completed);
+      if (!pendingBackfill) {
+        break;
+      }
     }
 
-    const mailboxes = Array.isArray(data?.mailboxes) ? data.mailboxes : [];
     const errorMailboxes = mailboxes.filter((m) => m?.had_error).length;
     return {
       started_at: startedAt,
       finished_at: new Date().toISOString(),
       ok: errorMailboxes === 0,
-      status: res.status,
+      status: lastStatus,
       error: null,
       mailboxes_count: mailboxes.length,
       error_mailboxes: errorMailboxes,
+      backfill_forwarded: totalBackfillForwarded,
     };
   } catch (err) {
     const errorMsg = String(err?.message ?? err).slice(0, 240);
@@ -248,6 +338,11 @@ async function runSyncCycle() {
   lastCycleError = null;
 
   try {
+    // Run M365 Graph first so @karriere.haus completes immediately (<15s), then IMAP
+    if (!stopping) {
+      lastM365Summary = await triggerM365GraphSync();
+    }
+
     const envAccounts = loadEnvAccounts();
     const dbMailboxes = await loadDbMailboxes();
     const accounts = resolveImapAccounts({
@@ -262,6 +357,24 @@ async function runSyncCycle() {
     });
     configuredAccountCount = accounts.length;
 
+    const needsImapBackfill =
+      ENABLE_CONTACT_BACKFILL &&
+      accounts.some(
+        (acc) =>
+          acc.syncCursor?.contact_backfill_version !== CONTACT_BACKFILL_VERSION,
+      );
+
+    let backfillBatches = null;
+    if (needsImapBackfill) {
+      try {
+        backfillBatches = await loadBackfillSearchBatches();
+      } catch (bfLoadErr) {
+        console.error(
+          `[imap-worker] failed to load backfill targets: ${bfLoadErr?.message ?? bfLoadErr}`,
+        );
+      }
+    }
+
     if (accounts.length === 0) {
       console.warn(
         "[imap-worker] No active IMAP accounts configured, skipping IMAP part",
@@ -269,25 +382,36 @@ async function runSyncCycle() {
       lastAccountSummaries = [];
     } else {
       const summaries = [];
+      let backfilledAccountsInCycle = 0;
+
       for (const account of accounts) {
         if (stopping) break;
+        const accountNeedsBackfill =
+          ENABLE_CONTACT_BACKFILL &&
+          Array.isArray(backfillBatches) &&
+          backfillBatches.length > 0 &&
+          backfilledAccountsInCycle < MAX_BACKFILL_ACCOUNTS_PER_CYCLE &&
+          account.syncCursor?.contact_backfill_version !==
+            CONTACT_BACKFILL_VERSION;
+
+        if (accountNeedsBackfill) {
+          backfilledAccountsInCycle += 1;
+        }
+
         const summary = await syncMailboxAccount({
           account,
           loadCursor,
           saveCursor,
           forwardEmail,
-          onMailboxResult: USE_DB_MAILBOXES ? updateMailboxHealth : undefined,
+          onMailboxResult: account.mailboxId ? updateMailboxHealth : undefined,
           maxMessagesPerFolder: MAX_MESSAGES_PER_FOLDER,
           initialLookbackDays: INITIAL_LOOKBACK_DAYS,
+          backfillBatches: accountNeedsBackfill ? backfillBatches : null,
           dryRun: DRY_RUN,
         });
         summaries.push(summary);
       }
       lastAccountSummaries = summaries;
-    }
-
-    if (!stopping) {
-      lastM365Summary = await triggerM365GraphSync();
     }
   } catch (err) {
     lastCycleError = String(err?.message ?? err).slice(0, 300);
@@ -317,7 +441,7 @@ function startHealthServer() {
         dry_run: DRY_RUN,
         use_db_mailboxes: USE_DB_MAILBOXES,
         trigger_m365_graph: TRIGGER_M365_GRAPH,
-        master_password_configured: Boolean(MAILCHEAP_IMAP_MASTER_PASS),
+        contact_backfill_version: CONTACT_BACKFILL_VERSION,
         poll_interval_ms: POLL_INTERVAL_MS,
         initial_lookback_days: INITIAL_LOOKBACK_DAYS,
         configured_accounts: configuredAccountCount,
@@ -330,6 +454,8 @@ function startHealthServer() {
           mailbox: item.mailbox,
           folders_scanned: item.foldersScanned,
           synced_count: item.syncedCount,
+          backfill_synced_count: item.backfillSyncedCount ?? 0,
+          backfill_completed: Boolean(item.backfillCompleted),
           had_error: item.hadError,
           error_class: item.errorClass,
         })),
@@ -338,7 +464,7 @@ function startHealthServer() {
   });
 
   server.listen(PORT, "0.0.0.0", () => {
-    console.info(`[imap-worker] health endpoint listening on :${PORT}/health`);
+    console.warn(`[imap-worker] health endpoint listening on :${PORT}/health`);
   });
 
   return server;
@@ -370,7 +496,7 @@ async function main() {
 
   for (const signal of ["SIGTERM", "SIGINT"]) {
     process.on(signal, () => {
-      console.info(`[imap-worker] received ${signal}, shutting down`);
+      console.warn(`[imap-worker] received ${signal}, shutting down`);
       stopping = true;
       server.close();
     });

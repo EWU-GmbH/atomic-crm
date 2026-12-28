@@ -2,7 +2,10 @@
 import { describe, expect, it } from "vitest";
 import {
   buildGraphMessagesUrl,
+  buildGraphSearchUrl,
+  chunkSearchTerms,
   computeSafeGraphSince,
+  matchesGraphMessageTargets,
   normalizeGraphMessage,
   stripHtmlToText,
 } from "./graphHelpers.ts";
@@ -49,6 +52,45 @@ describe("m365_graph_sync graphHelpers", () => {
     expect(url).toContain(
       encodeURIComponent("receivedDateTime gt 2026-12-23T10:00:00.000Z"),
     );
+  });
+
+  it("builds Graph $search URLs without $filter/$orderby and filters header participants", () => {
+    expect(chunkSearchTerms(["a.de", "b.de", "c.de"], 2)).toEqual([
+      ["a.de", "b.de"],
+      ["c.de"],
+    ]);
+
+    const searchUrl = buildGraphSearchUrl({
+      mailbox: "jw@karriere.haus",
+      folder: "inbox",
+      terms: ["wdr.de", "lieken.de"],
+      top: 50,
+    });
+    expect(searchUrl).toContain("$search=");
+    expect(searchUrl).not.toContain("$orderby=");
+    expect(searchUrl).not.toContain("$filter=");
+
+    expect(
+      matchesGraphMessageTargets(
+        {
+          id: "m1",
+          from: { emailAddress: { address: "Sabine.Gogol@wdr.de" } },
+          toRecipients: [{ emailAddress: { address: "jw@karriere.haus" } }],
+        },
+        { domains: ["wdr.de"], exactEmails: ["svenjahusterer@gmail.com"] },
+      ),
+    ).toBe(true);
+
+    expect(
+      matchesGraphMessageTargets(
+        {
+          id: "m2",
+          from: { emailAddress: { address: "newsletter@unrelated.com" } },
+          toRecipients: [{ emailAddress: { address: "jw@karriere.haus" } }],
+        },
+        { domains: ["wdr.de"], exactEmails: ["svenjahusterer@gmail.com"] },
+      ),
+    ).toBe(false);
   });
 
   it("normalizes inbound and outbound Graph messages to the imap_sync payload format", () => {
