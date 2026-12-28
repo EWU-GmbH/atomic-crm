@@ -61,7 +61,7 @@ const DealList = () => {
         parse={(values: string[]) =>
           values?.length
             ? `{${values.map((value) => `"${value}"`).join(",")}}`
-            : undefined
+            : ""
         }
         format={(value?: string) => value?.match(/[^{}",]+/g) ?? []}
         choices={dealCategories}
