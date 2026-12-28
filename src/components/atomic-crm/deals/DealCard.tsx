@@ -2,12 +2,12 @@ import { Draggable } from "@hello-pangea/dnd";
 import { useRedirect, RecordContextProvider } from "ra-core";
 import { ReferenceField } from "@/components/admin/reference-field";
 import { NumberField } from "@/components/admin/number-field";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 
 import { CompanyAvatar } from "../companies/CompanyAvatar";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal } from "../types";
-import { formatDealCategories } from "./dealUtils";
 
 export const DealCard = ({ deal, index }: { deal: Deal; index: number }) => {
   if (!deal) return null;
@@ -54,9 +54,9 @@ export const DealCardContent = ({
               : "shadow-sm hover:shadow-md"
           }`}
         >
-          <CardContent className="px-3 flex flex-col">
+          <CardContent className="px-3 flex flex-col gap-2">
             <div className="flex-1 flex">
-              <p className="flex-1 text-sm font-medium mb-2">
+              <p className="flex-1 text-sm font-medium">
                 <ReferenceField
                   source="company_id"
                   reference="companies"
@@ -73,7 +73,7 @@ export const DealCardContent = ({
                 <CompanyAvatar width={20} height={20} />
               </ReferenceField>
             </div>
-            <p className="text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
               <NumberField
                 source="amount"
                 options={{
@@ -84,9 +84,25 @@ export const DealCardContent = ({
                   minimumSignificantDigits: 3,
                 }}
               />
-              {deal.amount != null && deal.categories?.length ? ", " : ""}
-              {formatDealCategories(dealCategories, deal.categories)}
-            </p>
+              {deal.categories?.map((value) => {
+                const label =
+                  dealCategories.find((c) => c.value === value)?.label ?? value;
+                const isLinkedIn = value.toLowerCase() === "linkedin";
+                return (
+                  <Badge
+                    key={value}
+                    variant={isLinkedIn ? "default" : "secondary"}
+                    className={
+                      isLinkedIn
+                        ? "bg-[#0a66c2] text-white border-transparent text-[10px] px-1.5 py-0 font-medium"
+                        : "text-[10px] px-1.5 py-0 font-normal"
+                    }
+                  >
+                    {label}
+                  </Badge>
+                );
+              })}
+            </div>
           </CardContent>
         </Card>
       </RecordContextProvider>
