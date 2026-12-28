@@ -22,13 +22,21 @@ const OptionsField = (_props: { label?: string | boolean }) => {
   const translate = useTranslate();
   if (!record) return null;
   return (
-    <div className="flex flex-row gap-1">
+    <div className="flex flex-row flex-wrap gap-1">
       {record.administrator && (
         <Badge
           variant="outline"
           className="border-blue-300 dark:border-blue-700"
         >
           {translate("resources.sales.fields.administrator")}
+        </Badge>
+      )}
+      {record.cds_profile_id && (
+        <Badge
+          variant="outline"
+          className="border-emerald-300 dark:border-emerald-700"
+        >
+          CDS verknüpft
         </Badge>
       )}
       {record.disabled && (

@@ -3,6 +3,7 @@ import { Form, required, useLogin, useNotify, useTranslate } from "ra-core";
 import type { SubmitHandler, FieldValues } from "react-hook-form";
 import { Link, useLocation, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { TextInput } from "@/components/admin/text-input";
 import { Notification } from "@/components/admin/notification";
 import { useConfigurationContext } from "@/components/atomic-crm/root/ConfigurationContext.tsx";
@@ -11,6 +12,7 @@ import {
   disableEmailPasswordAuthentication,
   googleWorkplaceDomain,
 } from "./authConfig";
+import { isCdsSsoAvailable, startCdsSsoLogin } from "./cdsSso";
 
 /**
  * Login page displayed when authentication is enabled and the user is not authenticated.
@@ -25,12 +27,14 @@ export const LoginPage = (props: { redirectTo?: string }) => {
   const { darkModeLogo, title } = useConfigurationContext();
   const { redirectTo } = props;
   const [loading, setLoading] = useState(false);
+  const [cdsLoading, setCdsLoading] = useState(false);
   const hasDisplayedRecoveryNotification = useRef(false);
   const location = useLocation();
   const navigate = useNavigate();
   const login = useLogin();
   const notify = useNotify();
   const translate = useTranslate();
+  const showCdsSso = isCdsSsoAvailable();
 
   useEffect(() => {
     const searchParams = new URLSearchParams(location.search);
@@ -58,6 +62,20 @@ export const LoginPage = (props: { redirectTo?: string }) => {
       { replace: true },
     );
   }, [location.pathname, location.search, navigate, notify]);
+
+  const handleCdsSignIn = () => {
+    setCdsLoading(true);
+    const targetHash =
+      redirectTo && redirectTo.startsWith("/") ? `#${redirectTo}` : "#/";
+    startCdsSsoLogin(targetHash).catch((error) => {
+      setCdsLoading(false);
+      const msg =
+        error instanceof Error
+          ? error.message
+          : "CDS-Anmeldung konnte nicht gestartet werden.";
+      notify(msg, { type: "error", messageArgs: { _: msg } });
+    });
+  };
 
   const handleSubmit: SubmitHandler<FieldValues> = (values) => {
     setLoading(true);
@@ -105,6 +123,40 @@ export const LoginPage = (props: { redirectTo?: string }) => {
                 {translate("ra.auth.sign_in")}
               </h1>
             </div>
+            {showCdsSso ? (
+              <div className="space-y-3">
+                <Button
+                  type="button"
+                  onClick={handleCdsSignIn}
+                  disabled={cdsLoading || loading}
+                  className="w-full cursor-pointer"
+                >
+                  {cdsLoading ? (
+                    <Spinner
+                      className="text-primary-foreground size-4 mr-2"
+                      data-icon="inline-start"
+                    />
+                  ) : null}
+                  Mit CDS-Zugang anmelden
+                </Button>
+                <p className="text-xs text-center text-muted-foreground">
+                  Für Verwalter und Administratoren mit bestehenden
+                  CDS-Zugangsdaten
+                </p>
+                {!disableEmailPasswordAuthentication ? (
+                  <div className="relative py-1">
+                    <div className="absolute inset-0 flex items-center">
+                      <span className="w-full border-t" />
+                    </div>
+                    <div className="relative flex justify-center text-xs uppercase">
+                      <span className="bg-background px-2 text-muted-foreground">
+                        oder direkt im CRM
+                      </span>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             {disableEmailPasswordAuthentication ? null : (
               <Form className="space-y-8" onSubmit={handleSubmit}>
                 <TextInput
@@ -122,8 +174,9 @@ export const LoginPage = (props: { redirectTo?: string }) => {
                 <div className="flex flex-col gap-4">
                   <Button
                     type="submit"
+                    variant={showCdsSso ? "outline" : "default"}
                     className="cursor-pointer"
-                    disabled={loading}
+                    disabled={loading || cdsLoading}
                   >
                     {translate("ra.auth.sign_in")}
                   </Button>
