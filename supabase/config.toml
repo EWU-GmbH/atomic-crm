@@ -182,3 +182,6 @@ verify_jwt = false
 
 [functions.cds_sso_exchange]
 verify_jwt = false
+
+[functions.m365_graph_sync]
+verify_jwt = false

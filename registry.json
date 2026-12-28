@@ -532,6 +532,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/misc/ListViewToggle.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/misc/InfinitePagination.tsx",
           "type": "registry:component"
         },
@@ -572,6 +576,18 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/mail/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/mail/MailPage.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/login/cdsSso.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/login/authConfig.ts",
           "type": "registry:component"
         },
@@ -597,6 +613,10 @@
         },
         {
           "path": "src/components/atomic-crm/login/ConfirmationRequired.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/login/CdsSsoCallbackPage.tsx",
           "type": "registry:component"
         },
         {
@@ -832,6 +852,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/ContactTableList.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/ContactShow.tsx",
           "type": "registry:component"
         },
@@ -900,6 +924,34 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/consultants/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/consultants/consultantUtils.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/consultants/ConsultantShow.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/consultants/ConsultantList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/consultants/ConsultantInputs.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/consultants/ConsultantEdit.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/consultants/ConsultantCreate.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/sizes.ts",
           "type": "registry:component"
         },
@@ -913,6 +965,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/GridList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CompanyTableList.tsx",
           "type": "registry:component"
         },
         {

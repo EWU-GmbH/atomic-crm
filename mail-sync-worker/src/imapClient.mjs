@@ -1,5 +1,6 @@
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
+import { buildImapBackfillQuery } from "./accountResolver.mjs";
 import {
   classifyImapError,
   computeInitialLastUid,
@@ -12,7 +13,11 @@ function extractAddresses(addressObject) {
     return [];
   }
   return addressObject.value
-    .map((entry) => String(entry?.address ?? "").trim().toLowerCase())
+    .map((entry) =>
+      String(entry?.address ?? "")
+        .trim()
+        .toLowerCase(),
+    )
     .filter((email) => email.includes("@"));
 }
 
@@ -37,7 +42,12 @@ function extractMinimalHeaders(parsed, messageId) {
   return headers;
 }
 
-async function resolveSafeInitialLastUid(client, status, direction, lookbackDays) {
+async function resolveSafeInitialLastUid(
+  client,
+  status,
+  direction,
+  lookbackDays,
+) {
   const uidNext = Number(status?.uidNext ?? 1);
   if (!lookbackDays || lookbackDays <= 0) {
     return computeInitialLastUid({ uidNext, lookbackDays: 0 });
@@ -55,12 +65,61 @@ async function resolveSafeInitialLastUid(client, status, direction, lookbackDays
   });
 }
 
+async function parseAndForwardRawMessage({
+  msg,
+  account,
+  folderName,
+  direction,
+  uidValidity,
+  forwardEmail,
+  dryRun,
+}) {
+  if (!msg?.source) return false;
+
+  const parsed = await simpleParser(msg.source);
+  const fromList = extractAddresses(parsed.from);
+  const toList = extractAddresses(parsed.to);
+  const ccList = extractAddresses(parsed.cc);
+  const combinedToList = Array.from(new Set([...toList, ...ccList]));
+  const messageId =
+    parsed.messageId?.trim() ||
+    `<uid-${msg.uid}-${uidValidity ?? 0}@${account.mailbox}>`;
+  const textBody = (parsed.text || "").slice(0, 12_000);
+  const hasAttachments =
+    Array.isArray(parsed.attachments) && parsed.attachments.length > 0;
+
+  if (!dryRun) {
+    await forwardEmail({
+      message_id: messageId,
+      provider_message_id: `imap:${folderName}:${uidValidity ?? 0}:${msg.uid}`,
+      internet_message_id: parsed.messageId?.trim() || null,
+      folder_name: folderName,
+      mailbox: account.mailbox,
+      direction,
+      from_email: fromList[0] || account.mailbox,
+      to_emails: combinedToList,
+      cc_emails: ccList,
+      subject: parsed.subject || "",
+      text_body: textBody,
+      body_preview: buildBodyPreview(textBody),
+      has_attachments: hasAttachments,
+      raw_headers: extractMinimalHeaders(parsed, messageId),
+      received_at: (
+        parsed.date ||
+        msg.internalDate ||
+        new Date()
+      ).toISOString(),
+    });
+  }
+  return true;
+}
+
 /**
  * Syncs a single IMAP account strictly read-only:
  * - Registers client.on('error') BEFORE client.connect() (CDS PR #1587 fix)
  * - Auto-discovers INBOX and \Sent folders unless account.folders is explicitly set
  * - Opens folders read-only and fetches via BODY.PEEK[] (source: true)
- * - Protects against historical archive ingestion via initialLookbackDays (default 0 = start from now)
+ * - Optional targeted historical contact/company backfill via server-side IMAP SEARCH
  * - Uses client.close() instead of logout() when the connection is errored
  * - Preserves UID cursor per (mailbox, folder) on failure
  */
@@ -72,6 +131,8 @@ export async function syncMailboxAccount({
   onMailboxResult,
   maxMessagesPerFolder = 50,
   initialLookbackDays = 0,
+  backfillBatches = null,
+  maxBackfillPerFolder = 100,
   dryRun = false,
 }) {
   const effectiveLookbackDays =
@@ -104,8 +165,10 @@ export async function syncMailboxAccount({
   });
 
   let syncedCount = 0;
+  let backfillSyncedCount = 0;
   let foldersScanned = 0;
   let initializedFolders = 0;
+  let folderBackfillFailed = false;
 
   try {
     await client.connect();
@@ -167,90 +230,99 @@ export async function syncMailboxAccount({
               last_error: null,
               error_class: null,
             });
-          } else {
-            console.info(
-              `[imap-worker] dry-run mailbox=${account.mailbox} folder=${folderName} baseline_uid=${baselineUid} pending=0`,
-            );
           }
-          continue;
-        }
+        } else {
+          let highestUid = plan.startUid - 1;
+          let fetchedInFolder = 0;
 
-        let highestUid = plan.startUid - 1;
-        let fetchedInFolder = 0;
+          for await (const msg of client.fetch(
+            plan.range,
+            { uid: true, envelope: true, internalDate: true, source: true },
+            { uid: true },
+          )) {
+            if (msg.uid < plan.startUid) continue;
+            const forwarded = await parseAndForwardRawMessage({
+              msg,
+              account,
+              folderName,
+              direction,
+              uidValidity: plan.uidValidity,
+              forwardEmail,
+              dryRun,
+            });
+            if (!forwarded) continue;
 
-        // Read-only fetch: with readOnly lock + source: true, ImapFlow uses BODY.PEEK[]
-        for await (const msg of client.fetch(
-          plan.range,
-          { uid: true, envelope: true, internalDate: true, source: true },
-          { uid: true },
-        )) {
-          if (msg.uid < plan.startUid) continue;
-          if (!msg.source) continue;
+            if (msg.uid > highestUid) {
+              highestUid = msg.uid;
+            }
+            syncedCount += 1;
+            fetchedInFolder += 1;
 
-          const parsed = await simpleParser(msg.source);
-          const fromList = extractAddresses(parsed.from);
-          const toList = extractAddresses(parsed.to);
-          const ccList = extractAddresses(parsed.cc);
-          const combinedToList = Array.from(new Set([...toList, ...ccList]));
-          const messageId =
-            parsed.messageId?.trim() ||
-            `<uid-${msg.uid}-${plan.uidValidity ?? 0}@${account.mailbox}>`;
-          const textBody = (parsed.text || "").slice(0, 12_000);
-          const hasAttachments =
-            Array.isArray(parsed.attachments) && parsed.attachments.length > 0;
+            if (fetchedInFolder >= maxMessagesPerFolder) {
+              break;
+            }
+          }
 
           if (!dryRun) {
-            await forwardEmail({
-              message_id: messageId,
-              provider_message_id: `imap:${folderName}:${plan.uidValidity ?? 0}:${msg.uid}`,
-              internet_message_id: parsed.messageId?.trim() || null,
-              folder_name: folderName,
+            await saveCursor({
               mailbox: account.mailbox,
-              direction,
-              from_email: fromList[0] || account.mailbox,
-              to_emails: combinedToList,
-              cc_emails: ccList,
-              subject: parsed.subject || "",
-              text_body: textBody,
-              body_preview: buildBodyPreview(textBody),
-              has_attachments: hasAttachments,
-              raw_headers: extractMinimalHeaders(parsed, messageId),
-              received_at: (
-                parsed.date ||
-                msg.internalDate ||
-                new Date()
-              ).toISOString(),
+              folder: folderName,
+              uid_validity: plan.uidValidity,
+              last_uid: highestUid,
+              last_synced_at: new Date().toISOString(),
+              last_error: null,
+              error_class: null,
             });
-          }
-
-          if (msg.uid > highestUid) {
-            highestUid = msg.uid;
-          }
-          syncedCount += 1;
-          fetchedInFolder += 1;
-
-          if (fetchedInFolder >= maxMessagesPerFolder) {
-            break;
           }
         }
 
-        if (!dryRun) {
-          await saveCursor({
-            mailbox: account.mailbox,
-            folder: folderName,
-            uid_validity: plan.uidValidity,
-            last_uid: highestUid,
-            last_synced_at: new Date().toISOString(),
-            last_error: null,
-            error_class: null,
-          });
-        } else {
-          console.info(
-            `[imap-worker] dry-run mailbox=${account.mailbox} folder=${folderName} range=${plan.range} scanned=${fetchedInFolder}`,
-          );
+        // Targeted one-time historical search for existing CRM contacts & companies
+        if (Array.isArray(backfillBatches) && backfillBatches.length > 0) {
+          const matchedUids = new Set();
+          for (const batch of backfillBatches) {
+            const searchQuery = buildImapBackfillQuery(batch);
+            if (!searchQuery) continue;
+            const uids = await client.search(searchQuery, { uid: true });
+            if (Array.isArray(uids)) {
+              for (const uid of uids) {
+                if (Number.isFinite(Number(uid)) && Number(uid) > 0) {
+                  matchedUids.add(Number(uid));
+                }
+              }
+            }
+          }
+
+          if (matchedUids.size > 0) {
+            const sortedUids = Array.from(matchedUids)
+              .sort((a, b) => a - b)
+              .slice(-maxBackfillPerFolder);
+            const sequence = sortedUids.join(",");
+
+            for await (const msg of client.fetch(
+              sequence,
+              { uid: true, envelope: true, internalDate: true, source: true },
+              { uid: true },
+            )) {
+              const forwarded = await parseAndForwardRawMessage({
+                msg,
+                account,
+                folderName,
+                direction,
+                uidValidity: currentValidity,
+                forwardEmail,
+                dryRun,
+              });
+              if (forwarded) {
+                backfillSyncedCount += 1;
+              }
+            }
+          }
         }
       } catch (folderError) {
         const folderErrorClass = classifyImapError(folderError);
+        if (Array.isArray(backfillBatches) && backfillBatches.length > 0) {
+          folderBackfillFailed = true;
+        }
         console.error(
           `[imap-worker] folder error mailbox=${account.mailbox} folder=${folderName} class=${folderErrorClass} message=${folderError?.message ?? folderError}`,
         );
@@ -261,7 +333,10 @@ export async function syncMailboxAccount({
             uid_validity: cursor?.uid_validity ?? null,
             last_uid: Number(cursor?.last_uid ?? 0),
             last_synced_at: cursor?.last_synced_at ?? null,
-            last_error: String(folderError?.message ?? folderError).slice(0, 500),
+            last_error: String(folderError?.message ?? folderError).slice(
+              0,
+              500,
+            ),
             error_class: folderErrorClass,
           });
         }
@@ -303,12 +378,22 @@ export async function syncMailboxAccount({
     }
   }
 
+  const backfillCompleted = Boolean(
+    Array.isArray(backfillBatches) &&
+    backfillBatches.length > 0 &&
+    !connectionError &&
+    !folderBackfillFailed &&
+    foldersScanned > 0,
+  );
+
   const summary = {
     mailbox: account.mailbox,
     mailboxId: account.mailboxId ?? null,
     foldersScanned,
     initializedFolders,
     syncedCount,
+    backfillSyncedCount,
+    backfillCompleted,
     hadError: Boolean(connectionError),
     errorClass,
     errorMessage: connectionError

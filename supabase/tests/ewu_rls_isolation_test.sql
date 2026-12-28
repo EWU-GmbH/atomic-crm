@@ -2,14 +2,14 @@
 -- Ausführen im Supabase SQL Editor (oder psql) in einer ROLLBACK-Transaktion.
 --
 -- Prüft:
---   1. RLS ist auf allen 22 Tabellen in public aktiv (inkl. Mail-, Berater- und Einladungstabellen).
+--   1. RLS ist auf allen 23 Tabellen in public aktiv (inkl. Mail-, Vault-Referenz-, Berater- und Einladungstabellen).
 --   2. Storage-Bucket `attachments` ist privat (public = false).
 --   3. Summary-Views nutzen security_invoker = on.
 --   4. Offboarding-Funktion public.reassign_sales_records(bigint, bigint) existiert und behandelt Mail-Objekte.
 
 begin;
 
--- 1. RLS auf allen 22 Tabellen in public prüfen
+-- 1. RLS auf allen 23 Tabellen in public prüfen
 do $$
 declare
   v_table text;
@@ -31,6 +31,7 @@ begin
     'email_sync_logs',
     'favicons_excluded_domains',
     'mailbox_access',
+    'mailbox_imap_credentials',
     'mailboxes',
     'offers',
     'sales',

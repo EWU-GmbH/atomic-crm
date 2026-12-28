@@ -1,8 +1,17 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
 import {
+  buildBackfillTargets,
+  type CompanyCandidate,
+  type ContactCandidate,
+} from "../imap_sync/matcher.ts";
+import {
   buildGraphMessagesUrl,
+  buildGraphSearchUrl,
+  chunkSearchTerms,
   computeSafeGraphSince,
+  CONTACT_BACKFILL_VERSION,
+  matchesGraphMessageTargets,
   normalizeGraphMessage,
   type GraphMailboxCursor,
   type GraphMessage,
@@ -40,7 +49,9 @@ async function fetchGraphAccessToken(): Promise<string> {
 
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`M365 token request failed (${res.status}): ${text.slice(0, 200)}`);
+    throw new Error(
+      `M365 token request failed (${res.status}): ${text.slice(0, 200)}`,
+    );
   }
 
   const data = await res.json();
@@ -63,8 +74,61 @@ async function forwardToImapSync(payload: unknown): Promise<void> {
 
   if (!res.ok && res.status !== 202) {
     const text = await res.text().catch(() => "");
-    throw new Error(`imap_sync rejected Graph message (${res.status}): ${text.slice(0, 200)}`);
+    throw new Error(
+      `imap_sync rejected Graph message (${res.status}): ${text.slice(0, 200)}`,
+    );
   }
+}
+
+async function searchGraphFolderBatch(params: {
+  accessToken: string;
+  mailbox: string;
+  folder: "inbox" | "sentitems";
+  terms: string[];
+  top: number;
+}): Promise<GraphMessage[]> {
+  const headers = {
+    Authorization: `Bearer ${params.accessToken}`,
+    ConsistencyLevel: "eventual",
+  };
+
+  const url = buildGraphSearchUrl({
+    mailbox: params.mailbox,
+    folder: params.folder,
+    terms: params.terms,
+    top: params.top,
+  });
+  const res = await fetch(url, { headers });
+  if (res.ok) {
+    const data = await res.json();
+    return Array.isArray(data?.value) ? data.value : [];
+  }
+
+  // Fallback to individual single-term queries if batched KQL is rejected (400)
+  if (res.status === 400 && params.terms.length > 1) {
+    const combined: GraphMessage[] = [];
+    for (const term of params.terms) {
+      const singleUrl = buildGraphSearchUrl({
+        mailbox: params.mailbox,
+        folder: params.folder,
+        terms: [term],
+        top: params.top,
+      });
+      const singleRes = await fetch(singleUrl, { headers });
+      if (singleRes.ok) {
+        const singleData = await singleRes.json();
+        if (Array.isArray(singleData?.value)) {
+          combined.push(...singleData.value);
+        }
+      }
+    }
+    return combined;
+  }
+
+  const errText = await res.text().catch(() => "");
+  throw new Error(
+    `Graph search ${params.folder} (${res.status}): ${errText.slice(0, 200)}`,
+  );
 }
 
 Deno.serve(async (req: Request) => {
@@ -83,7 +147,12 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: "Unauthorized" }, 401);
   }
 
-  if (!M365_TENANT_ID || !M365_CLIENT_ID || !M365_CLIENT_SECRET || !SUPABASE_URL) {
+  if (
+    !M365_TENANT_ID ||
+    !M365_CLIENT_ID ||
+    !M365_CLIENT_SECRET ||
+    !SUPABASE_URL
+  ) {
     return jsonResponse(
       {
         error: "M365 Graph credentials are not configured",
@@ -98,14 +167,30 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  let body: { dry_run?: boolean; mailbox?: string; max_per_folder?: number } = {};
+  let body: {
+    dry_run?: boolean;
+    mailbox?: string;
+    max_per_folder?: number;
+    backfill_contacts?: boolean;
+    force_backfill?: boolean;
+    max_backfill_mailboxes?: number;
+  } = {};
   try {
     body = await req.json();
   } catch {
     body = {};
   }
   const dryRun = Boolean(body.dry_run);
-  const maxPerFolder = Math.min(100, Math.max(1, Number(body.max_per_folder ?? 50)));
+  const maxPerFolder = Math.min(
+    100,
+    Math.max(1, Number(body.max_per_folder ?? 50)),
+  );
+  const enableBackfill = body.backfill_contacts !== false;
+  const forceBackfill = Boolean(body.force_backfill);
+  const maxBackfillMailboxes = Math.min(
+    10,
+    Math.max(1, Number(body.max_backfill_mailboxes ?? 3)),
+  );
 
   let query = supabaseAdmin
     .from("mailboxes")
@@ -114,7 +199,8 @@ Deno.serve(async (req: Request) => {
     )
     .eq("provider", "m365_graph")
     .eq("sync_runtime", "edge_graph")
-    .eq("status", "active");
+    .eq("status", "active")
+    .order("email_address", { ascending: true });
 
   if (body.mailbox) {
     query = query.eq("email_address", body.mailbox.trim().toLowerCase());
@@ -142,10 +228,44 @@ Deno.serve(async (req: Request) => {
     );
   }
 
+  const needsAnyBackfill =
+    enableBackfill &&
+    mailboxes.some((mb) => {
+      const c = (mb.sync_cursor ?? {}) as GraphMailboxCursor;
+      return (
+        forceBackfill || c.contact_backfill_version !== CONTACT_BACKFILL_VERSION
+      );
+    });
+
+  let backfillTargets: {
+    domains: string[];
+    exactEmails: string[];
+    searchTerms: string[];
+  } | null = null;
+  let searchBatches: string[][] = [];
+
+  if (needsAnyBackfill) {
+    const [{ data: contactsData }, { data: companiesData }] = await Promise.all(
+      [
+        supabaseAdmin.from("contacts").select("id, sales_id, email_jsonb"),
+        supabaseAdmin.from("companies").select("id, sales_id, website"),
+      ],
+    );
+    backfillTargets = buildBackfillTargets({
+      contacts: (contactsData ?? []) as ContactCandidate[],
+      companies: (companiesData ?? []) as CompanyCandidate[],
+    });
+    searchBatches = chunkSearchTerms(backfillTargets.searchTerms, 5);
+  }
+
+  let backfilledInRun = 0;
   const results = [];
+
   for (const mb of mailboxes) {
     const cursor: GraphMailboxCursor = { ...(mb.sync_cursor ?? {}) };
     const folderCounts: Record<string, number> = {};
+    let backfillForwarded = 0;
+    let backfillRan = false;
     let hadError = false;
     let errorMessage: string | null = null;
     let errorKind: string | null = null;
@@ -154,7 +274,9 @@ Deno.serve(async (req: Request) => {
       const cursorKey = folder === "inbox" ? "inbox_since" : "sentitems_since";
       const sinceIso = computeSafeGraphSince({
         cursorSince:
-          typeof cursor[cursorKey] === "string" ? (cursor[cursorKey] as string) : null,
+          typeof cursor[cursorKey] === "string"
+            ? (cursor[cursorKey] as string)
+            : null,
         initialLookbackDays: mb.initial_lookback_days ?? 0,
       });
 
@@ -183,7 +305,9 @@ Deno.serve(async (req: Request) => {
       }
 
       const data = await res.json();
-      const messages: GraphMessage[] = Array.isArray(data?.value) ? data.value : [];
+      const messages: GraphMessage[] = Array.isArray(data?.value)
+        ? data.value
+        : [];
       folderCounts[folder] = messages.length;
 
       let latestIso = sinceIso;
@@ -198,6 +322,56 @@ Deno.serve(async (req: Request) => {
       }
 
       cursor[cursorKey] = latestIso;
+    }
+
+    const shouldBackfillThisMailbox =
+      !hadError &&
+      enableBackfill &&
+      backfillTargets &&
+      backfilledInRun < maxBackfillMailboxes &&
+      (forceBackfill ||
+        cursor.contact_backfill_version !== CONTACT_BACKFILL_VERSION);
+
+    if (shouldBackfillThisMailbox && backfillTargets) {
+      backfillRan = true;
+      backfilledInRun += 1;
+      try {
+        for (const folder of ["inbox", "sentitems"] as const) {
+          const seenIds = new Set<string>();
+          for (const batch of searchBatches) {
+            const found = await searchGraphFolderBatch({
+              accessToken,
+              mailbox: mb.email_address,
+              folder,
+              terms: batch,
+              top: 50,
+            });
+            for (const msg of found) {
+              if (!msg?.id || seenIds.has(msg.id)) continue;
+              seenIds.add(msg.id);
+              if (!matchesGraphMessageTargets(msg, backfillTargets)) {
+                continue;
+              }
+              const payload = normalizeGraphMessage(
+                msg,
+                mb.email_address,
+                folder,
+              );
+              if (!dryRun) {
+                await forwardToImapSync(payload);
+              }
+              backfillForwarded += 1;
+            }
+          }
+        }
+        cursor.contact_backfill_version = CONTACT_BACKFILL_VERSION;
+        cursor.contact_backfill_at = new Date().toISOString();
+      } catch (bfErr) {
+        console.error(
+          `[m365_graph_sync] backfill error mailbox=${mb.email_address}:`,
+          bfErr instanceof Error ? bfErr.message : bfErr,
+        );
+      }
     }
 
     if (!dryRun) {
@@ -230,6 +404,10 @@ Deno.serve(async (req: Request) => {
       mailbox: mb.email_address,
       dry_run: dryRun,
       folders: folderCounts,
+      backfill_ran: backfillRan,
+      backfill_forwarded: backfillForwarded,
+      backfill_completed:
+        cursor.contact_backfill_version === CONTACT_BACKFILL_VERSION,
       had_error: hadError,
       error_kind: errorKind,
     });

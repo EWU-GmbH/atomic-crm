@@ -1,4 +1,12 @@
-import { buildBodyPreview, normalizeEmail, type ImapEmailPayload } from "../imap_sync/matcher.ts";
+import {
+  buildBodyPreview,
+  canonicalizeEmailTypo,
+  extractEmailDomain,
+  normalizeEmail,
+  type ImapEmailPayload,
+} from "../imap_sync/matcher.ts";
+
+export const CONTACT_BACKFILL_VERSION = "2026-12-28-v1";
 
 export interface GraphRecipient {
   emailAddress?: {
@@ -28,8 +36,25 @@ export interface GraphMessage {
 export interface GraphMailboxCursor {
   inbox_since?: string;
   sentitems_since?: string;
+  contact_backfill_version?: string;
+  contact_backfill_at?: string;
   [key: string]: unknown;
 }
+
+const GRAPH_MESSAGE_SELECT = [
+  "id",
+  "internetMessageId",
+  "subject",
+  "bodyPreview",
+  "body",
+  "from",
+  "toRecipients",
+  "ccRecipients",
+  "receivedDateTime",
+  "sentDateTime",
+  "hasAttachments",
+  "conversationId",
+].join(",");
 
 export function stripHtmlToText(html: string): string {
   return String(html ?? "")
@@ -82,25 +107,37 @@ export function buildGraphMessagesUrl(params: {
   const top = Math.min(100, Math.max(1, Number(params.top ?? 50)));
   const dateField =
     params.folder === "sentitems" ? "sentDateTime" : "receivedDateTime";
-  const select = [
-    "id",
-    "internetMessageId",
-    "subject",
-    "bodyPreview",
-    "body",
-    "from",
-    "toRecipients",
-    "ccRecipients",
-    "receivedDateTime",
-    "sentDateTime",
-    "hasAttachments",
-    "conversationId",
-  ].join(",");
 
   const filter = encodeURIComponent(`${dateField} gt ${params.sinceIso}`);
   const orderBy = encodeURIComponent(`${dateField} asc`);
 
-  return `https://graph.microsoft.com/v1.0/users/${safeMailbox}/mailFolders/${params.folder}/messages?$select=${select}&$filter=${filter}&$orderby=${orderBy}&$top=${top}`;
+  return `https://graph.microsoft.com/v1.0/users/${safeMailbox}/mailFolders/${params.folder}/messages?$select=${GRAPH_MESSAGE_SELECT}&$filter=${filter}&$orderby=${orderBy}&$top=${top}`;
+}
+
+export function chunkSearchTerms(terms: string[], batchSize = 6): string[][] {
+  const cleaned = terms.map((t) => t.trim().toLowerCase()).filter(Boolean);
+  const batches: string[][] = [];
+  for (let i = 0; i < cleaned.length; i += batchSize) {
+    batches.push(cleaned.slice(i, i + batchSize));
+  }
+  return batches;
+}
+
+export function buildGraphSearchUrl(params: {
+  mailbox: string;
+  folder: "inbox" | "sentitems";
+  terms: string[];
+  top?: number;
+}): string {
+  const safeMailbox = encodeURIComponent(normalizeEmail(params.mailbox));
+  const top = Math.min(100, Math.max(1, Number(params.top ?? 50)));
+  const kqlInner =
+    params.terms.length === 1
+      ? params.terms[0].replace(/"/g, "")
+      : params.terms.map((t) => `\\"${t.replace(/"/g, "")}\\"`).join(" OR ");
+  const searchExpr = encodeURIComponent(`"${kqlInner}"`);
+
+  return `https://graph.microsoft.com/v1.0/users/${safeMailbox}/mailFolders/${params.folder}/messages?$select=${GRAPH_MESSAGE_SELECT}&$search=${searchExpr}&$top=${top}`;
 }
 
 function collectRecipients(list?: GraphRecipient[] | null): string[] {
@@ -112,6 +149,30 @@ function collectRecipients(list?: GraphRecipient[] | null): string[] {
         .filter((email) => email.includes("@")),
     ),
   );
+}
+
+export function matchesGraphMessageTargets(
+  msg: GraphMessage,
+  targets: { domains: string[]; exactEmails: string[] },
+): boolean {
+  const exactSet = new Set(targets.exactEmails.map(canonicalizeEmailTypo));
+  const participants = [
+    normalizeEmail(String(msg.from?.emailAddress?.address ?? "")),
+    ...collectRecipients(msg.toRecipients),
+    ...collectRecipients(msg.ccRecipients),
+  ].filter((email) => email.includes("@"));
+
+  for (const addr of participants) {
+    if (exactSet.has(canonicalizeEmailTypo(addr))) return true;
+    const dom = extractEmailDomain(addr);
+    if (!dom) continue;
+    for (const targetDom of targets.domains) {
+      if (dom === targetDom || dom.endsWith(`.${targetDom}`)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function normalizeGraphMessage(
