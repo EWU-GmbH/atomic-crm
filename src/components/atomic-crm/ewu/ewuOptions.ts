@@ -2,7 +2,8 @@ export type Geschaeftstyp = "selbstzahler" | "b2b";
 export type Durchfuehrungsform = "einzel" | "gruppe_workshop" | "mischform";
 export type LeadQuelle = "eigenakquise" | "ewu";
 export type Rechnungstraeger = "ewu_gmbh" | "ewu_dr_wallberg_partner_gmbh";
-export type ConsultantFeeMode = "fixed_unit_rate" | "flat_fee" | "revenue_share";
+export type ConsultantFeeMode =
+  "fixed_unit_rate" | "flat_fee" | "revenue_share";
 export type CustomerVatTreatment = "taxable_19" | "exempt_4_21";
 export type CdsSyncStatus = "pending" | "ready" | "synced" | "error";
 
@@ -16,6 +17,7 @@ export type SupplierCategory =
   | "sonstiges";
 
 export type SupplierStatus = "aktiv" | "archiviert";
+export type ConsultantStatus = "aktiv" | "inaktiv";
 export type OfferTemplateType = "positionsangebot" | "konzeptangebot";
 export type OfferStatus = "entwurf" | "versendet" | "angenommen" | "abgelehnt";
 
@@ -111,4 +113,38 @@ export const findChoiceLabel = (
 ): string => {
   if (!value) return "-";
   return choices.find((c) => c.id === value)?.name ?? value;
+};
+
+export const CONSULTANT_STATUS_CHOICES = [
+  { id: "aktiv" as const, name: "Aktiv" },
+  { id: "inaktiv" as const, name: "Inaktiv" },
+];
+
+export const formatConsultantScopes = (consultant: {
+  does_avgs?: boolean | null;
+  does_selbstzahler?: boolean | null;
+  does_b2b?: boolean | null;
+}): string => {
+  const scopes: string[] = [];
+  if (consultant.does_avgs) scopes.push("AVGS");
+  if (consultant.does_selbstzahler) scopes.push("Selbstzahler");
+  if (consultant.does_b2b) scopes.push("B2B");
+  return scopes.join(", ");
+};
+
+export const formatConsultantLabel = (consultant: {
+  full_name: string;
+  short_code?: string | null;
+  does_avgs?: boolean | null;
+  does_selbstzahler?: boolean | null;
+  does_b2b?: boolean | null;
+}): string => {
+  const base = consultant.short_code
+    ? `${consultant.full_name} (${consultant.short_code})`
+    : consultant.full_name;
+  const scopes = formatConsultantScopes(consultant);
+  if (scopes && !consultant.does_avgs) {
+    return `${base} [${scopes}]`;
+  }
+  return base;
 };

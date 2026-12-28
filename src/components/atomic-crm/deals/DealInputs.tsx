@@ -1,5 +1,6 @@
 import { required, useTranslate } from "ra-core";
 import { AutocompleteArrayInput } from "@/components/admin/autocomplete-array-input";
+import { AutocompleteInput } from "@/components/admin/autocomplete-input";
 import { ReferenceArrayInput } from "@/components/admin/reference-array-input";
 import { ReferenceInput } from "@/components/admin/reference-input";
 import { TextInput } from "@/components/admin/text-input";
@@ -16,22 +17,12 @@ import {
   CONSULTANT_FEE_MODE_CHOICES,
   CUSTOMER_VAT_TREATMENT_CHOICES,
   DURCHFUEHRUNGSFORM_CHOICES,
+  formatConsultantLabel,
   GESCHAEFTSTYP_CHOICES,
   LEAD_QUELLE_CHOICES,
   RECHNUNGSTRAEGER_CHOICES,
 } from "../ewu/ewuOptions";
 import { validateClosingDate } from "./dealUtils";
-
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const validateOptionalUuid = (value?: string | null) => {
-  if (!value) return undefined;
-  if (!UUID_REGEX.test(value.trim())) {
-    return "Bitte gültige CDS-Berater-UUID (public.profiles.id) eingeben";
-  }
-  return undefined;
-};
 
 export const DealInputs = () => {
   const isMobile = useIsMobile();
@@ -160,16 +151,32 @@ const DealEwuMandatoryInputs = () => {
           validate={required()}
           helperText={false}
         />
-        <TextInput
+        <ReferenceInput
           source="consultant_id"
-          validate={validateOptionalUuid}
-          helperText="UUID aus dem CDS-Beraterstamm public.profiles.id (Pflicht vor CDS-Übergabe)"
-        />
-        <TextInput
+          reference="cds_consultants"
+          filter={{ status: "aktiv" }}
+          sort={{ field: "full_name", order: "ASC" }}
+          perPage={200}
+        >
+          <AutocompleteInput
+            label="resources.deals.fields.consultant_id"
+            optionText={formatConsultantLabel}
+            helperText="AVGS-, Selbstzahler- und B2B-Berater (Pflicht vor CDS-Übergabe)"
+          />
+        </ReferenceInput>
+        <ReferenceInput
           source="sourced_by_consultant_id"
-          validate={validateOptionalUuid}
-          helperText="Optional: CDS-UUID des akquirierenden Beraters bei Eigenakquise"
-        />
+          reference="cds_consultants"
+          filter={{ status: "aktiv" }}
+          sort={{ field: "full_name", order: "ASC" }}
+          perPage={200}
+        >
+          <AutocompleteInput
+            label="resources.deals.fields.sourced_by_consultant_id"
+            optionText={formatConsultantLabel}
+            helperText="Optional: Akquirierender Berater bei Eigenakquise"
+          />
+        </ReferenceInput>
       </div>
 
       <details className="rounded-md border p-3">

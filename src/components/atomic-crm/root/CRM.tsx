@@ -31,6 +31,7 @@ import {
   getDataProvider as defaultDataProviderBuilder,
 } from "../providers/supabase";
 import sales from "../sales";
+import consultants from "../consultants";
 import suppliers from "../suppliers";
 import { MailPage } from "../mail";
 import { SettingsPageMobile } from "../settings/SettingsPageMobile";
@@ -271,6 +272,7 @@ const DesktopAdmin = (
       <Resource name="contact_notes" />
       <Resource name="deal_notes" />
       <Resource name="tasks" />
+      <Resource name="cds_consultants" {...consultants} />
       <Resource name="suppliers" {...suppliers} />
       <Resource name="offers" />
       <Resource name="sales" {...sales} />

@@ -1,4 +1,11 @@
-import { FileText, Import, Settings, User, Users } from "lucide-react";
+import {
+  FileText,
+  GraduationCap,
+  Import,
+  Settings,
+  User,
+  Users,
+} from "lucide-react";
 import { CanAccess, useTranslate, useUserMenu } from "ra-core";
 import { Link, matchPath, useLocation } from "react-router";
 import { RefreshButton } from "@/components/admin/refresh-button";
@@ -110,6 +117,9 @@ const Header = () => {
                   <CanAccess resource="sales" action="list">
                     <UsersMenu />
                   </CanAccess>
+                  <CanAccess resource="cds_consultants" action="create">
+                    <ConsultantsMenu />
+                  </CanAccess>
                   <CanAccess resource="configuration" action="edit">
                     <SettingsMenu />
                   </CanAccess>
@@ -147,6 +157,25 @@ const NavigationTab = ({
     {label}
   </Link>
 );
+
+const ConsultantsMenu = () => {
+  const translate = useTranslate();
+  const userMenuContext = useUserMenu();
+  if (!userMenuContext) {
+    throw new Error("<ConsultantsMenu> must be used inside <UserMenu>");
+  }
+  return (
+    <DropdownMenuItem
+      onClick={userMenuContext.onClose}
+      render={
+        <Link to="/cds_consultants" className="flex items-center gap-2" />
+      }
+    >
+      <GraduationCap />
+      {translate("resources.cds_consultants.name", { smart_count: 2 })}
+    </DropdownMenuItem>
+  );
+};
 
 const UsersMenu = () => {
   const translate = useTranslate();

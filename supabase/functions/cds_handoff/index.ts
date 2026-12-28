@@ -14,8 +14,7 @@ const CDS_WEBHOOK_URL = Deno.env.get("CDS_HANDOFF_WEBHOOK_URL");
 const CDS_API_KEY = Deno.env.get("CDS_HANDOFF_API_KEY");
 // Safety guard: live writes to CDS stay disabled until CDS supports
 // non-AVGS business_line, multi-mandant billing_entity and line_items[].
-const CDS_LIVE_SYNC_ENABLED =
-  Deno.env.get("CDS_LIVE_SYNC_ENABLED") === "true";
+const CDS_LIVE_SYNC_ENABLED = Deno.env.get("CDS_LIVE_SYNC_ENABLED") === "true";
 
 const jsonResponse = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -71,33 +70,87 @@ Deno.serve(async (req: Request) =>
           });
         }
 
-        const [{ data: company }, { data: contact }, { data: latestOffer }] =
-          await Promise.all([
-            deal.company_id
-              ? supabaseAdmin
-                  .from("companies")
-                  .select("name")
-                  .eq("id", deal.company_id)
-                  .maybeSingle()
-              : Promise.resolve({ data: null }),
-            Array.isArray(deal.contact_ids) && deal.contact_ids.length > 0
-              ? supabaseAdmin
-                  .from("contacts")
-                  .select("first_name, last_name, email_jsonb, phone_jsonb")
-                  .eq("id", deal.contact_ids[0])
-                  .maybeSingle()
-              : Promise.resolve({ data: null }),
-            supabaseAdmin
-              .from("offers")
-              .select("pdf_attachment, line_items, vat_rate")
-              .eq("deal_id", deal.id)
-              .order("version", { ascending: false })
-              .limit(1)
-              .maybeSingle(),
-          ]);
+        const [
+          { data: company },
+          { data: contact },
+          { data: latestOffer },
+          { data: consultant },
+          { data: sourcedByConsultant },
+        ] = await Promise.all([
+          deal.company_id
+            ? supabaseAdmin
+                .from("companies")
+                .select("name")
+                .eq("id", deal.company_id)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+          Array.isArray(deal.contact_ids) && deal.contact_ids.length > 0
+            ? supabaseAdmin
+                .from("contacts")
+                .select("first_name, last_name, email_jsonb, phone_jsonb")
+                .eq("id", deal.contact_ids[0])
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+          supabaseAdmin
+            .from("offers")
+            .select("pdf_attachment, line_items, vat_rate")
+            .eq("deal_id", deal.id)
+            .order("version", { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+          deal.consultant_id
+            ? supabaseAdmin
+                .from("cds_consultants")
+                .select("id, full_name, cds_profile_id")
+                .eq("id", deal.consultant_id)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+          deal.sourced_by_consultant_id
+            ? supabaseAdmin
+                .from("cds_consultants")
+                .select("id, full_name, cds_profile_id")
+                .eq("id", deal.sourced_by_consultant_id)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+        ]);
+
+        // Resolve CDS profile UUIDs from public.cds_consultants.
+        // Pure Selbstzahler/B2B consultants without CDS profile must fail validation clearly.
+        const resolvedConsultantId = consultant
+          ? consultant.cds_profile_id
+          : deal.consultant_id;
+        const resolvedSourcedById = sourcedByConsultant
+          ? sourcedByConsultant.cds_profile_id
+          : deal.sourced_by_consultant_id;
+
+        if (consultant && !consultant.cds_profile_id) {
+          return jsonResponse(
+            {
+              status: "validation_failed",
+              errors: [
+                `Dozent "${consultant.full_name}" hat noch keine CDS-Profil-UUID (cds_profile_id). Reine Selbstzahler-/B2B-Berater ohne CDS-Konto können erst nach Anlage im CDS übergeben werden.`,
+              ],
+            },
+            422,
+          );
+        }
+
+        if (sourcedByConsultant && !sourcedByConsultant.cds_profile_id) {
+          return jsonResponse(
+            {
+              status: "validation_failed",
+              errors: [
+                `Akquise-Berater "${sourcedByConsultant.full_name}" hat noch keine CDS-Profil-UUID (cds_profile_id).`,
+              ],
+            },
+            422,
+          );
+        }
 
         const source: DealHandoffSource = {
           ...deal,
+          consultant_id: resolvedConsultantId ?? null,
+          sourced_by_consultant_id: resolvedSourcedById ?? null,
           company_name: company?.name ?? null,
           primary_contact: contact
             ? {
