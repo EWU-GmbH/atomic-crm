@@ -176,3 +176,6 @@ verify_jwt = false
 verify_jwt = false
 [functions.imap_sync]
 verify_jwt = false
+
+[functions.linkedin_lead_handoff]
+verify_jwt = false
