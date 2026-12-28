@@ -48,6 +48,7 @@ export type Sale = {
   avatar?: RAFile;
   disabled?: boolean;
   user_id: string;
+  cds_profile_id?: string | null;
 
   /**
    * This is a copy of the user's email, to make it easier to handle by react admin
