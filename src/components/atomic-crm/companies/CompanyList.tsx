@@ -2,6 +2,7 @@ import {
   CanAccess,
   useGetIdentity,
   useListContext,
+  useStore,
   useTranslate,
 } from "ra-core";
 import { CreateButton } from "@/components/admin/create-button";
@@ -12,8 +13,10 @@ import { SortButton } from "@/components/admin/sort-button";
 
 import { DataImportButton } from "../dataImport/DataImportButton";
 import { TopToolbar } from "../layout/TopToolbar";
+import { ListViewToggle, type ListViewMode } from "../misc/ListViewToggle";
 import { CompanyEmpty } from "./CompanyEmpty";
 import { CompanyListFilter } from "./CompanyListFilter";
+import { CompanyTableList } from "./CompanyTableList";
 import { ImageList } from "./GridList";
 
 export const CompanyList = () => {
@@ -34,6 +37,7 @@ export const CompanyList = () => {
 
 const CompanyListLayout = () => {
   const { data, isPending, filterValues } = useListContext();
+  const [viewMode] = useStore<ListViewMode>("companies.viewMode", "grid");
   const hasFilters = filterValues && Object.keys(filterValues).length > 0;
 
   if (isPending) return null;
@@ -42,8 +46,8 @@ const CompanyListLayout = () => {
   return (
     <div className="w-full flex flex-row gap-8">
       <CompanyListFilter />
-      <div className="flex flex-col flex-1 gap-4">
-        <ImageList />
+      <div className="flex flex-col flex-1 gap-4 min-w-0">
+        {viewMode === "list" ? <CompanyTableList /> : <ImageList />}
       </div>
     </div>
   );
@@ -51,9 +55,19 @@ const CompanyListLayout = () => {
 
 const CompanyListActions = () => {
   const translate = useTranslate();
+  const [viewMode, setViewMode] = useStore<ListViewMode>(
+    "companies.viewMode",
+    "grid",
+  );
   return (
     <TopToolbar>
-      <SortButton fields={["name", "created_at", "nb_contacts"]} />
+      <ListViewToggle
+        mode={viewMode}
+        onChange={setViewMode}
+        gridLabel="Kachelansicht"
+        listLabel="Listenansicht"
+      />
+      <SortButton fields={["name", "created_at", "nb_contacts", "nb_deals"]} />
       <DataImportButton resource="companies" />
       <CanAccess resource="companies" action="export">
         <ExportButton />
