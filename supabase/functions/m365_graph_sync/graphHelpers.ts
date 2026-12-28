@@ -131,10 +131,10 @@ export function buildGraphSearchUrl(params: {
 }): string {
   const safeMailbox = encodeURIComponent(normalizeEmail(params.mailbox));
   const top = Math.min(100, Math.max(1, Number(params.top ?? 50)));
-  const kqlInner =
-    params.terms.length === 1
-      ? params.terms[0].replace(/"/g, "")
-      : params.terms.map((t) => `\\"${t.replace(/"/g, "")}\\"`).join(" OR ");
+  const kqlInner = params.terms
+    .map((t) => t.replace(/["\\]/g, "").trim())
+    .filter(Boolean)
+    .join(" OR ");
   const searchExpr = encodeURIComponent(`"${kqlInner}"`);
 
   return `https://graph.microsoft.com/v1.0/users/${safeMailbox}/mailFolders/${params.folder}/messages?$select=${GRAPH_MESSAGE_SELECT}&$search=${searchExpr}&$top=${top}`;

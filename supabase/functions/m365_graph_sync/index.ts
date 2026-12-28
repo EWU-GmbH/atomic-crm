@@ -132,6 +132,7 @@ async function searchGraphFolderBatch(params: {
 }
 
 Deno.serve(async (req: Request) => {
+  const requestStartedMs = Date.now();
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method Not Allowed" }, 405);
   }
@@ -187,10 +188,7 @@ Deno.serve(async (req: Request) => {
   );
   const enableBackfill = body.backfill_contacts !== false;
   const forceBackfill = Boolean(body.force_backfill);
-  const maxBackfillMailboxes = Math.min(
-    10,
-    Math.max(1, Number(body.max_backfill_mailboxes ?? 3)),
-  );
+  const maxBackfillMailboxes = 1;
 
   let query = supabaseAdmin
     .from("mailboxes")
@@ -329,6 +327,7 @@ Deno.serve(async (req: Request) => {
       enableBackfill &&
       backfillTargets &&
       backfilledInRun < maxBackfillMailboxes &&
+      Date.now() - requestStartedMs < 25_000 &&
       (forceBackfill ||
         cursor.contact_backfill_version !== CONTACT_BACKFILL_VERSION);
 
