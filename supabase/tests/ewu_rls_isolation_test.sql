@@ -1,27 +1,43 @@
--- EWU AtomicCRM Phase-1 RLS Verification Script
--- Ausführen im Supabase SQL Editor (oder psql) in einer ROLLBACK-Transaktion nach Anwendung von
--- 20261222120000_ewu_phase1_foundation.sql.
+-- EWU AtomicCRM RLS Verification Script
+-- Ausführen im Supabase SQL Editor (oder psql) in einer ROLLBACK-Transaktion.
 --
 -- Prüft:
---   1. Freelancer A sieht nur eigene Firmen/Kontakte/Deals/Notizen/Angebote, NICHT die von Freelancer B.
---   2. Freelancer A kann keine Notiz/Aufgabe an einen fremden Kontakt von Freelancer B anhängen.
---   3. Freelancer A sieht in `public.sales` nur sein eigenes Profil (keine anderen Berater/Admins).
---   4. Freelancer A sieht in `public.suppliers` 0 Zeilen (Phase-1 Admin-only).
---   5. Nach Offboarding (`sales.disabled = true`) sieht Freelancer A sofort 0 Zeilen (auch mit bestehendem JWT).
---   6. Admin sieht alle Datensätze und kann per `public.reassign_sales_records()` sauber übergeben.
+--   1. RLS ist auf allen 22 Tabellen in public aktiv (inkl. Mail-, Berater- und Einladungstabellen).
+--   2. Storage-Bucket `attachments` ist privat (public = false).
+--   3. Summary-Views nutzen security_invoker = on.
+--   4. Offboarding-Funktion public.reassign_sales_records(bigint, bigint) existiert und behandelt Mail-Objekte.
 
 begin;
 
--- Prüfe, dass RLS auf allen kritischen Tabellen aktiv ist
+-- 1. RLS auf allen 22 Tabellen in public prüfen
 do $$
 declare
   v_table text;
   v_rls boolean;
 begin
   foreach v_table in array array[
-    'companies', 'contacts', 'contact_notes', 'deals', 'deal_notes',
-    'sales', 'tags', 'tasks', 'configuration', 'favicons_excluded_domains',
-    'suppliers', 'deal_suppliers', 'offers', 'email_sync_logs', 'email_sync_blocklist'
+    'cds_consultants',
+    'companies',
+    'configuration',
+    'contact_notes',
+    'contacts',
+    'deal_notes',
+    'deal_suppliers',
+    'deals',
+    'email_attachments',
+    'email_messages',
+    'email_sync_blocklist',
+    'email_sync_cursors',
+    'email_sync_logs',
+    'favicons_excluded_domains',
+    'mailbox_access',
+    'mailboxes',
+    'offers',
+    'sales',
+    'suppliers',
+    'tags',
+    'tasks',
+    'user_invitations'
   ] loop
     select relrowsecurity into v_rls
     from pg_class c
@@ -34,7 +50,7 @@ begin
   end loop;
 end $$;
 
--- Prüfe, dass der Storage-Bucket `attachments` privat ist
+-- 2. Storage-Bucket `attachments` muss privat sein
 do $$
 declare
   v_public boolean;
@@ -45,7 +61,7 @@ begin
   end if;
 end $$;
 
--- Prüfe, dass alle Summary-Views security_invoker = on nutzen
+-- 3. Alle Summary-Views müssen security_invoker = on nutzen
 do $$
 declare
   v_view text;
@@ -61,6 +77,28 @@ begin
       raise exception 'View public.% hat kein security_invoker=on!', v_view;
     end if;
   end loop;
+end $$;
+
+-- 4. Offboarding-Funktion muss Mail-Felder umweisen bzw. Mailbox-Zugriffe entziehen
+do $$
+declare
+  v_def text;
+begin
+  select pg_get_functiondef(p.oid) into v_def
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public'
+    and p.proname = 'reassign_sales_records'
+    and pg_get_function_identity_arguments(p.oid) = 'p_from_sales_id bigint, p_to_sales_id bigint';
+
+  if v_def is null then
+    raise exception 'Funktion public.reassign_sales_records(bigint, bigint) fehlt!';
+  end if;
+  if position('public.email_messages' in v_def) = 0
+     or position('public.mailboxes' in v_def) = 0
+     or position('public.mailbox_access' in v_def) = 0 then
+    raise exception 'public.reassign_sales_records deckt email_messages/mailboxes/mailbox_access noch nicht vollständig ab!';
+  end if;
 end $$;
 
 rollback;
